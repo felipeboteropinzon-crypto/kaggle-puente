@@ -27,7 +27,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: kaggle-puente
+  # Solo se ordenan en fila las corridas iguales (misma operación y cuaderno).
+  group: kaggle-${{ inputs.operacion }}-${{ inputs.ref }}
   cancel-in-progress: false
 
 jobs:
