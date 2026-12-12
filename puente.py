@@ -10,6 +10,7 @@ Operaciones:
   cuota                  horas de GPU usadas en la semana y fecha de renovación
   estado REF [V]         estado de la última versión (o de la versión V)
   versiones REF A B      estado de las versiones A..B (máximo 40)
+  meta REF [V]           GPU/TPU, internet, tipo de máquina y n.º de fuentes de la versión
   salidas REF            cuántos archivos dejó la última corrida y los nombres .json/.csv
   cifras REF             solo los valores numéricos de los .json de salida (máximo 300)
   relanzar REF           baja el cuaderno tal cual y lo vuelve a subir: corre una versión nueva
@@ -56,8 +57,33 @@ class Puente:
 
     def cuadernos(self):
         lista = self.api.kernels_list(mine=True, page_size=100, sort_by="dateRun") or []
-        return [{"ref": getattr(x, "ref", ""), "titulo": getattr(x, "title", ""),
-                 "ultima_corrida": str(getattr(x, "last_run_time", ""))} for x in lista]
+        filas = []
+        for x in lista:
+            ref = getattr(x, "ref", "")
+            fila = {"ref": ref, "titulo": getattr(x, "title", ""),
+                    "ultima_corrida": str(getattr(x, "last_run_time", ""))}
+            try:
+                fila.update(self.estado(ref))
+            except Exception as e:
+                fila["estado"] = "error: " + type(e).__name__
+            filas.append(fila)
+        return filas
+
+    def meta(self, ref, version=""):
+        t = self._t()
+        u, s = ref_valida(ref)
+        r = t.ApiGetKernelRequest()
+        r.user_name, r.kernel_slug = u, s
+        if version:
+            r.version_label = etiqueta(version)
+        m = self.k.kernels.kernels_api_client.get_kernel(r).metadata
+        return {"version_actual": getattr(m, "current_version_number", None),
+                "ultima_corrida": str(getattr(m, "last_run_time", "")),
+                "gpu": getattr(m, "enable_gpu", None), "tpu": getattr(m, "enable_tpu", None),
+                "internet": getattr(m, "enable_internet", None),
+                "maquina": str(getattr(m, "machine_shape", None)),
+                "n_conjuntos": len(list(getattr(m, "dataset_data_sources", []) or [])),
+                "n_cuadernos_fuente": len(list(getattr(m, "kernel_data_sources", []) or []))}
 
     def cuota(self):
         t = self._t()
@@ -177,6 +203,8 @@ def main():
                 res = p.cuota()
             elif op == "estado":
                 res = p.estado(ref, va)
+            elif op == "meta":
+                res = p.meta(ref, va)
             elif op == "versiones":
                 res = p.versiones(ref, va, vb)
             elif op == "salidas":
