@@ -116,6 +116,8 @@ class Puente:
         for raiz, _, nombres in os.walk(out):
             for n in sorted(nombres):
                 ruta = os.path.join(raiz, n)
+                if not n.lower().endswith(".json"):  # Kaggle baja también el .log de la corrida
+                    continue
                 if os.path.getsize(ruta) > MAX_JSON_MB * 1024 * 1024:
                     continue
                 try:
