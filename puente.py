@@ -1,0 +1,199 @@
+"""Puente a Kaggle (12 dic 2026). Corre SOLO en GitHub Actions de este repo, lanzado a mano.
+
+Este repositorio es PÚBLICO: todo lo que se imprime aquí se ve en internet.
+Por eso solo imprime estados, cifras y nombres de archivos; nunca registros de ejecución,
+contenido de cuadernos ni la llave. La llave (secreto KAGGLE_API_TOKEN) nunca se imprime:
+GitHub la tapa y además este programa la reemplaza por *** en todo lo que escribe.
+
+Operaciones:
+  cuadernos              cuadernos propios (ref, título, última corrida)
+  cuota                  horas de GPU usadas en la semana y fecha de renovación
+  estado REF [V]         estado de la última versión (o de la versión V)
+  versiones REF A B      estado de las versiones A..B (máximo 40)
+  salidas REF            cuántos archivos dejó la última corrida y los nombres .json/.csv
+  cifras REF             solo los valores numéricos de los .json de salida (máximo 300)
+  relanzar REF           baja el cuaderno tal cual y lo vuelve a subir: corre una versión nueva
+                         con el mismo código, datos y acelerador (gasta cuota de GPU de Kaggle)
+"""
+import json, os, re, subprocess, sys, tempfile
+
+REF_OK = re.compile(r"^[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_.-]{1,100}$")
+MAX_VERSIONES, MAX_CIFRAS, MAX_JSON_MB = 40, 300, 5
+AVISO_CUOTA = ("La página de Kaggle da 30 h de GPU por semana; la API no da el total semanal "
+               "correcto, así que disponible = 30 h menos las usadas.")
+
+
+def secretos():
+    return [v for k in ("KAGGLE_API_TOKEN", "KAGGLE_KEY") if (v := os.environ.get(k)) and len(v) >= 6]
+
+
+def tapar(texto):
+    for s in secretos():
+        texto = texto.replace(s, "***")
+    return texto
+
+
+def ref_valida(ref):
+    if not REF_OK.match(ref or ""):
+        raise ValueError("ref inválida: debe ser usuario/cuaderno")
+    return ref.split("/")
+
+
+def etiqueta(v):
+    v = str(v).strip()
+    if not v.isdigit():
+        raise ValueError("la versión debe ser un número")
+    return f"v{v}"
+
+
+class Puente:
+    def __init__(self, api, cliente):
+        self.api, self.k = api, cliente
+
+    def _t(self):
+        from kagglesdk.kernels.types import kernels_api_service as t
+        return t
+
+    def cuadernos(self):
+        lista = self.api.kernels_list(mine=True, page_size=100, sort_by="dateRun") or []
+        return [{"ref": getattr(x, "ref", ""), "titulo": getattr(x, "title", ""),
+                 "ultima_corrida": str(getattr(x, "last_run_time", ""))} for x in lista]
+
+    def cuota(self):
+        t = self._t()
+        r = self.k.kernels.kernels_api_client.get_accelerator_quota_statistics(
+            t.ApiGetAcceleratorQuotaStatisticsRequest())
+        usado = getattr(getattr(r, "gpu_quota", None), "time_used", None)
+        horas = round(usado.total_seconds() / 3600, 2) if hasattr(usado, "total_seconds") else None
+        return {"gpu_horas_usadas": horas, "renueva_utc": str(getattr(r, "quota_refresh_time", "")),
+                "nota": AVISO_CUOTA}
+
+    def estado(self, ref, version=""):
+        t = self._t()
+        u, s = ref_valida(ref)
+        r = t.ApiGetKernelSessionStatusRequest()
+        r.user_name, r.kernel_slug = u, s
+        if version:
+            r.version_label = etiqueta(version)
+        resp = self.k.kernels.kernels_api_client.get_kernel_session_status(r)
+        st = getattr(resp, "status", None)
+        fallo = getattr(resp, "failure_message", "") or ""
+        return {"estado": getattr(st, "name", str(st)), "hay_mensaje_de_fallo": bool(fallo)}
+
+    def versiones(self, ref, a, b):
+        a, b = int(a), int(b)
+        if a < 1 or b < a or b - a + 1 > MAX_VERSIONES:
+            raise ValueError(f"rango inválido (máximo {MAX_VERSIONES} versiones)")
+        filas = []
+        for v in range(a, b + 1):
+            try:
+                filas.append({"version": v, **self.estado(ref, v)})
+            except Exception as e:
+                filas.append({"version": v, "error": type(e).__name__})
+        return filas
+
+    def _archivos(self, ref):
+        t = self._t()
+        u, s = ref_valida(ref)
+        r = t.ApiListKernelSessionOutputRequest()
+        r.user_name, r.kernel_slug = u, s
+        resp = self.k.kernels.kernels_api_client.list_kernel_session_output(r)
+        return [getattr(f, "file_name", "") or "" for f in (getattr(resp, "files", None) or [])]
+
+    def salidas(self, ref):
+        nombres = self._archivos(ref)
+        por_tipo = {}
+        for n in nombres:
+            ext = os.path.splitext(n)[1].lower() or "(sin extensión)"
+            por_tipo[ext] = por_tipo.get(ext, 0) + 1
+        return {"total": len(nombres), "por_tipo": por_tipo,
+                "json_csv": sorted(n for n in nombres if n.lower().endswith((".json", ".csv")))[:100]}
+
+    def cifras(self, ref):
+        ref_valida(ref)
+        out, cifras = tempfile.mkdtemp(), {}
+        self.api.kernels_output(ref, out, file_pattern=r".*\.json$", force=True, quiet=True)
+        for raiz, _, nombres in os.walk(out):
+            for n in sorted(nombres):
+                ruta = os.path.join(raiz, n)
+                if os.path.getsize(ruta) > MAX_JSON_MB * 1024 * 1024:
+                    continue
+                try:
+                    with open(ruta, encoding="utf-8") as f:
+                        datos = json.load(f)
+                except Exception:
+                    continue
+                _numeros(datos, os.path.relpath(ruta, out), cifras)
+        return {"cantidad": len(cifras), "cifras": dict(list(cifras.items())[:MAX_CIFRAS])}
+
+    def relanzar(self, ref):
+        ref_valida(ref)
+        d = tempfile.mkdtemp()
+        baja = subprocess.run(["kaggle", "kernels", "pull", ref, "-p", d, "-m"],
+                              capture_output=True, text=True, timeout=300)
+        if baja.returncode != 0:
+            return {"ok": False, "paso": "bajar el cuaderno", "codigo": baja.returncode}
+        sube = subprocess.run(["kaggle", "kernels", "push", "-p", d],
+                              capture_output=True, text=True, timeout=300)
+        linea = next((l for l in (sube.stdout or "").splitlines() if "version" in l.lower()), "")
+        m = re.search(r"version\s+(\d+)", linea, re.I)
+        return {"ok": sube.returncode == 0, "version_nueva": int(m.group(1)) if m else None,
+                "codigo": sube.returncode}
+
+
+def _numeros(x, prefijo, acc):
+    if len(acc) >= MAX_CIFRAS * 2:
+        return
+    if isinstance(x, bool):
+        return
+    if isinstance(x, (int, float)):
+        acc[prefijo] = x
+    elif isinstance(x, dict):
+        for k, v in x.items():
+            _numeros(v, f"{prefijo}.{k}", acc)
+    elif isinstance(x, list):
+        for i, v in enumerate(x[:50]):
+            _numeros(v, f"{prefijo}[{i}]", acc)
+
+
+def main():
+    op = os.environ.get("OPERACION", "").strip()
+    ref = os.environ.get("REF", "").strip()
+    va, vb = os.environ.get("VERSION_A", "").strip(), os.environ.get("VERSION_B", "").strip()
+    if not secretos():
+        print("Falta el secreto KAGGLE_API_TOKEN en este repositorio: no se consulta nada.")
+        return 2
+    from kaggle.api.kaggle_api_extended import KaggleApi
+    api = KaggleApi()
+    api.authenticate()
+    with api.build_kaggle_client() as k:
+        p = Puente(api, k)
+        try:
+            if op == "cuadernos":
+                res = p.cuadernos()
+            elif op == "cuota":
+                res = p.cuota()
+            elif op == "estado":
+                res = p.estado(ref, va)
+            elif op == "versiones":
+                res = p.versiones(ref, va, vb)
+            elif op == "salidas":
+                res = p.salidas(ref)
+            elif op == "cifras":
+                res = p.cifras(ref)
+            elif op == "relanzar":
+                res = p.relanzar(ref)
+            else:
+                raise ValueError("operación desconocida")
+            doc = {"operacion": op, "ref": ref, "ok": True, "resultado": res}
+        except Exception as e:
+            doc = {"operacion": op, "ref": ref, "ok": False, "error": type(e).__name__}
+    texto = tapar(json.dumps(doc, ensure_ascii=False, indent=2, default=str))
+    print("PUENTE_RESULTADO_INICIO")
+    print(texto[:30000])
+    print("PUENTE_RESULTADO_FIN")
+    return 0 if doc["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
