@@ -28,7 +28,7 @@ permissions:
 
 concurrency:
   # Solo se ordenan en fila las corridas iguales (misma operación y cuaderno).
-  group: kaggle-${{ inputs.operacion }}-${{ inputs.ref }}
+  group: kaggle-${{ inputs.operacion }}-${{ inputs.ref }}-${{ inputs.version_a }}
   cancel-in-progress: false
 
 jobs:

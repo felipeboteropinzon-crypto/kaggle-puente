@@ -77,7 +77,8 @@ class Puente:
         if version:
             r.version_label = etiqueta(version)
         m = self.k.kernels.kernels_api_client.get_kernel(r).metadata
-        return {"version_actual": getattr(m, "current_version_number", None),
+        return {"id": getattr(m, "id", None), "url": getattr(m, "url", None),
+                "version_actual": getattr(m, "current_version_number", None),
                 "ultima_corrida": str(getattr(m, "last_run_time", "")),
                 "gpu": getattr(m, "enable_gpu", None), "tpu": getattr(m, "enable_tpu", None),
                 "internet": getattr(m, "enable_internet", None),
