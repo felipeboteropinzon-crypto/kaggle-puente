@@ -319,6 +319,77 @@ class Puente:
                           "marcas": {k: c.count(k) for k in marcas}})
         return {"tipo": os.path.splitext(fuentes[0])[1], "celdas": filas}
 
+    def mcp_prueba(self):
+        """Prueba el MCP oficial de Kaggle (https://www.kaggle.com/mcp) con la llave KGAT en la cabecera
+        Authorization: Bearer. Solo devuelve el código HTTP, cuántas herramientas hay y sus nombres."""
+        import requests
+        url, t = "https://www.kaggle.com/mcp", self._t()
+        cab = {"Authorization": "Bearer " + t, "Content-Type": "application/json",
+               "Accept": "application/json, text/event-stream"}
+
+        def llamar(cuerpo, extra=None):
+            r = requests.post(url, headers={**cab, **(extra or {})}, json=cuerpo, timeout=60)
+            datos = None
+            if "event-stream" in r.headers.get("Content-Type", ""):
+                for l in r.text.splitlines():
+                    if l.startswith("data:"):
+                        try:
+                            datos = json.loads(l[5:])
+                        except Exception:
+                            pass
+            else:
+                try:
+                    datos = r.json()
+                except Exception:
+                    pass
+            return r, datos
+
+        r, d = llamar({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                       "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                                  "clientInfo": {"name": "puente", "version": "1"}}})
+        sid = r.headers.get("Mcp-Session-Id")
+        extra = {"Mcp-Session-Id": sid} if sid else {}
+        if sid:
+            llamar({"jsonrpc": "2.0", "method": "notifications/initialized"}, extra)
+        r2, d2 = llamar({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, extra)
+        nombres = sorted(x.get("name", "") for x in ((d2 or {}).get("result") or {}).get("tools", []))
+        r3, d3 = llamar({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                         "params": {"name": "get_accelerator_quota", "arguments": {"request": {}}}}, extra)
+        res3 = (d3 or {}).get("result") or {}
+        return {"http_inicio": r.status_code, "http_lista": r2.status_code, "herramientas": len(nombres),
+                "nombres": nombres, "http_cuota": r3.status_code,
+                "cuota_ok": bool(res3) and not res3.get("isError"),
+                "error_cuota": (d3 or {}).get("error", {}).get("message", "")[:80] if d3 else ""}
+
+    def auditable(self, ref):
+        """¿La salida .json trae lo que exige tools/auditor_resultado.py del cerebro? Solo sí/no por requisito."""
+        ref_valida(ref)
+        out = tempfile.mkdtemp()
+        self.api.kernels_output(ref, out, file_pattern=r".*\.json$", force=True, quiet=True)
+        filas = []
+        for raiz, _, nombres in os.walk(out):
+            for n in sorted(nombres):
+                if not n.lower().endswith(".json"):
+                    continue
+                try:
+                    d = json.load(open(os.path.join(raiz, n), encoding="utf-8"))
+                except Exception:
+                    continue
+                if not isinstance(d, dict):
+                    continue
+                c = d.get("candidatos", {}) if isinstance(d.get("candidatos"), dict) else {}
+                req = {"referencias": bool(d.get("referencias")), "referencia_dudosa": "referencia_dudosa" in d,
+                       "n_audios_10_o_mas": (d.get("n_audios") or 0) >= 10}
+                for k, v in c.items():
+                    v = v if isinstance(v, dict) else {}
+                    req[k + "_hipotesis"] = bool(v.get("hipotesis"))
+                    req[k + "_mediana"] = v.get("mediana") is not None
+                    req[k + "_wer_sin_peor"] = "wer_sin_peor_audio_INFORMATIVO" in v
+                    if k != "C0":
+                        req[k + "_ic983_dif"] = "ic983_dif" in v
+                filas.append({"archivo": n, "completo": all(req.values()), "requisitos": req})
+        return {"archivos": len(filas), "detalle": filas}
+
     def relanzar(self, ref):
         ref_valida(ref)
         d = tempfile.mkdtemp()
@@ -363,7 +434,7 @@ def main():
     with api.build_kaggle_client() as k:
         p = Puente(api, k)
         try:
-            if op == "cuadernos":
+            if op in ("cuadernos", "cola"):
                 res = p.cuadernos()
             elif op == "cuota":
                 res = p.cuota()
@@ -375,7 +446,7 @@ def main():
                 res = p.versiones(ref, va, vb)
             elif op == "salidas":
                 res = p.salidas(ref)
-            elif op == "cifras":
+            elif op in ("cifras", "metricas"):
                 res = p.cifras(ref)
             elif op == "cancelar":
                 res = p.cancelar(ref, va)
@@ -385,7 +456,11 @@ def main():
                 res = p.huella(ref)
             elif op == "agregar_metricas":
                 res = p.agregar_metricas(ref)
-            elif op == "relanzar":
+            elif op == "mcp_prueba":
+                res = p.mcp_prueba()
+            elif op == "auditable":
+                res = p.auditable(ref)
+            elif op in ("relanzar", "lanzar"):
                 res = p.relanzar(ref)
             else:
                 raise ValueError("operación desconocida")
