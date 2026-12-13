@@ -13,6 +13,8 @@ Operaciones:
   meta REF [V]           GPU/TPU, internet, tipo de máquina y n.º de fuentes de la versión
   salidas REF            cuántos archivos dejó la última corrida y los nombres .json/.csv
   cifras REF             solo los valores numéricos de los .json de salida (máximo 300)
+  cancelar REF "28,30"   cancela esas versiones si están en QUEUED o RUNNING y relee el estado
+  sesion REF V           id de sesión (scriptVersionId) de la versión V
   relanzar REF           baja el cuaderno tal cual y lo vuelve a subir: corre una versión nueva
                          con el mismo código, datos y acelerador (gasta cuota de GPU de Kaggle)
 """
@@ -275,6 +277,49 @@ class Puente:
             out["v" + v.strip()] = fila
         return out
 
+    def id_sesion(self, ref, version):
+        """Id de la sesión (scriptVersionId) de una versión. La API pública no lo da directo;
+        la descarga de salidas responde con una redirección cuya ruta lo lleva (13 dic 2026)."""
+        import requests
+        from urllib.parse import urlsplit
+        u, s = ref_valida(ref)
+        r = requests.post("https://api.kaggle.com/v1/kernels.KernelsApiService/DownloadKernelOutput",
+                          json={"ownerSlug": u, "kernelSlug": s, "versionNumber": int(etiqueta(version)[1:])},
+                          headers={"Authorization": "Bearer " + secretos()[0],
+                                   "Content-Type": "application/json"},
+                          timeout=40, allow_redirects=False)
+        ids = sorted(set(re.findall(r"\d{6,}", urlsplit(r.headers.get("Location") or "").path)))
+        if r.status_code not in (301, 302, 303, 307, 308) or len(ids) != 1:
+            raise ValueError("no se pudo leer el id de sesión de esa versión")
+        return int(ids[0])
+
+    def cancelar(self, ref, versiones):
+        """Cancela solo versiones en QUEUED o RUNNING, una por una, y vuelve a leer su estado."""
+        t = self._t()
+        lista = [x.strip() for x in str(versiones).split(",") if x.strip()]
+        if not lista or len(lista) > 20:
+            raise ValueError("indica de 1 a 20 versiones separadas por coma")
+        filas = []
+        for v in lista:
+            fila = {"version": int(etiqueta(v)[1:])}
+            try:
+                antes = self.estado(ref, v)["estado"]
+                fila["antes"] = antes
+                if antes not in ("QUEUED", "RUNNING"):
+                    fila["accion"] = "no se toca: no está en cola ni corriendo"
+                else:
+                    sid = self.id_sesion(ref, v)
+                    fila["id_sesion"] = sid
+                    r = t.ApiCancelKernelSessionRequest()
+                    r.kernel_session_id = sid
+                    resp = self.k.kernels.kernels_api_client.cancel_kernel_session(r)
+                    fila["mensaje_kaggle"] = getattr(resp, "error_message", "") or ""
+                    fila["despues"] = self.estado(ref, v)["estado"]
+            except Exception as e:
+                fila["error"] = type(e).__name__
+            filas.append(fila)
+        return filas
+
     def relanzar(self, ref):
         ref_valida(ref)
         d = tempfile.mkdtemp()
@@ -356,6 +401,10 @@ def main():
                 res = p.salidas(ref)
             elif op == "cifras":
                 res = p.cifras(ref)
+            elif op == "cancelar":
+                res = p.cancelar(ref, va)
+            elif op == "sesion":
+                res = {"version": va, "id_sesion": p.id_sesion(ref, va)}
             elif op == "sonda_logs":
                 res = p.sonda_logs(ref, va)
             elif op == "sonda_web":

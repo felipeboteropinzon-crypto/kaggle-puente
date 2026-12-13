@@ -9,13 +9,13 @@ on:
         description: "Qué hacer"
         required: true
         type: choice
-        options: [cuadernos, cuota, estado, meta, versiones, salidas, cifras, relanzar, sonda_sesion, sonda_web, sonda_logs]
+        options: [cuadernos, cuota, estado, meta, versiones, salidas, cifras, relanzar, cancelar, sesion, sonda_sesion, sonda_web, sonda_logs]
       ref:
         description: "Cuaderno: usuario/slug (no hace falta para cuadernos ni cuota)"
         required: false
         default: ""
       version_a:
-        description: "Versión (estado) o primera versión (versiones)"
+        description: "Versión (estado, sesion), primera versión (versiones) o lista 28,30 (cancelar)"
         required: false
         default: ""
       version_b:
