@@ -72,7 +72,7 @@ class Puente:
         filas = []
         for x in lista:
             ref = getattr(x, "ref", "")
-            fila = {"ref": ref, "titulo": getattr(x, "title", ""),
+            fila = {"ref": ref,
                     "ultima_corrida": str(getattr(x, "last_run_time", ""))}
             try:
                 fila.update(self.estado(ref))
@@ -254,12 +254,13 @@ class Puente:
                 return None
             S = json.loads(gzip.decompress(base64.b64decode(p.group(2))).decode())
             cambios = 0
-            for nombre, cod in S.items():
-                sondas[nombre] = {"sha256_antes": hashlib.sha256(cod.encode()).hexdigest()}
+            for i, (nombre, cod) in enumerate(S.items()):
+                nombre_pub = nombre if re.fullmatch(r"[A-Za-z0-9_\-]{1,40}", nombre) else f"sonda{i}"
+                sondas[nombre_pub] = {"sha256_antes": hashlib.sha256(cod.encode()).hexdigest()}
                 n = cambiar(cod)
                 if n is not None:
                     S[nombre], cambios = n, cambios + 1
-                    sondas[nombre]["sha256_despues"] = hashlib.sha256(n.encode()).hexdigest()
+                    sondas[nombre_pub]["sha256_despues"] = hashlib.sha256(n.encode()).hexdigest()
             if cambios != 1:
                 return None
             carga = base64.b64encode(gzip.compress(json.dumps(S).encode(), 9)).decode()
@@ -467,19 +468,35 @@ class Puente:
             "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": herramienta, "arguments": args}})
         d = leer(r, 2).get("result") or {}
 
-        def tomar(x):
+        seguro = re.compile(r"[A-Za-z0-9_\-]{1,40}")
+        cifra = re.compile(r"[0-9][0-9.:smhdTZ\- ]{0,30}")
+
+        def tomar(x, abierto=False):
+            """Lista de permitidos estricta: un texto solo sale bajo una clave permitida; las claves
+            que no tienen forma de identificador no salen; sin lista, solo cifras."""
             if isinstance(x, dict):
-                return {k: tomar(v) for k, v in x.items()
-                        if (permitidos is None and (isinstance(v, (int, float, dict, list)) or (
-                            isinstance(v, str) and re.fullmatch(r"[0-9][0-9.:smhdTZ\- ]{0,30}", v))))
-                        or (permitidos is not None and (k in permitidos or isinstance(v, (dict, list))))}
+                r = {}
+                for k, v in x.items():
+                    if not seguro.fullmatch(str(k)):
+                        continue
+                    if isinstance(v, (dict, list)):
+                        y = tomar(v)
+                        if y not in ({}, []):
+                            r[k] = y
+                    elif permitidos is None:
+                        if isinstance(v, (int, float)) or (isinstance(v, str) and cifra.fullmatch(v)):
+                            r[k] = v
+                    elif k in permitidos:
+                        r[k] = tomar(v, True)
+                return r
             if isinstance(x, list):
-                return [y for y in (tomar(v) for v in x[:100]) if y not in ({}, [])]
-            if isinstance(x, (int, float)):
+                return [y for y in (tomar(v) for v in x[:100]) if y not in ({}, [], None)]
+            if abierto and isinstance(x, (int, float)):
                 return x
-            if isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9_.\-/ ]{1,80}", x):
+            if abierto and isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9_.\-/ ]{1,80}", x):
                 return x
-            return "…"
+            return None if not abierto else "…"
+
         partes = []
         for c in d.get("content", []):
             try:
@@ -572,6 +589,8 @@ def main():
             doc = {"operacion": op, "ref": ref, "ok": True, "resultado": res}
         except Exception as e:
             doc = {"operacion": op, "ref": ref, "ok": False, "error": type(e).__name__}
+            if type(e) is ValueError and re.fullmatch(r"[a-záéíóúñ ]{1,80}", str(e)):
+                doc["detalle"] = str(e)  # solo nuestros mensajes fijos en minúsculas
     texto = tapar(json.dumps(doc, ensure_ascii=False, indent=2, default=str))
     print("PUENTE_RESULTADO_INICIO")
     print(texto[:30000])
