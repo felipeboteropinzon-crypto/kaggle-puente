@@ -263,6 +263,33 @@ class Puente:
                 "sha256_antes": antes, "sha256_codigo_despues": despues,
                 "version_nueva": int(m.group(1)) if m else None, "codigo": sube.returncode}
 
+    def huella(self, ref):
+        """Qué código tiene el cuaderno, sin mostrarlo: huella sha256 por celda y si trae ciertas marcas."""
+        import hashlib, glob
+        ref_valida(ref)
+        d = tempfile.mkdtemp()
+        baja = subprocess.run(["kaggle", "kernels", "pull", ref, "-p", d, "-m"],
+                              capture_output=True, text=True, timeout=300)
+        if baja.returncode != 0:
+            return {"ok": False, "codigo": baja.returncode}
+        fuentes = [p for p in glob.glob(os.path.join(d, "*")) if p.endswith((".ipynb", ".py"))]
+        if len(fuentes) != 1:
+            return {"ok": False, "archivos": len(fuentes)}
+        texto = open(fuentes[0], encoding="utf-8").read()
+        celdas = [texto]
+        if fuentes[0].endswith(".ipynb"):
+            celdas = [c["source"] if isinstance(c["source"], str) else "".join(c["source"])
+                      for c in json.loads(texto).get("cells", []) if c.get("cell_type") == "code"]
+        marcas = ("log('JSON'", "json.dump(", "/kaggle/working", "@@", "FIN", "SMOKE", "def log")
+        filas = []
+        for c in celdas:
+            m = re.search(r"Sonda[^.\n\"]{0,70}", c[:400])
+            filas.append({"sha256": hashlib.sha256(c.encode()).hexdigest(),
+                          "sha256_sin_espacios_finales": hashlib.sha256(c.strip().encode()).hexdigest(),
+                          "lineas": c.count("\n") + 1, "titulo": m.group(0) if m else "",
+                          "marcas": {k: c.count(k) for k in marcas}})
+        return {"tipo": os.path.splitext(fuentes[0])[1], "celdas": filas}
+
     def relanzar(self, ref):
         ref_valida(ref)
         d = tempfile.mkdtemp()
@@ -325,6 +352,8 @@ def main():
                 res = p.cancelar(ref, va)
             elif op == "sesion":
                 res = {"version": va, "id_sesion": p.id_sesion(ref, va)}
+            elif op == "huella":
+                res = p.huella(ref)
             elif op == "agregar_metricas":
                 res = p.agregar_metricas(ref)
             elif op == "relanzar":
