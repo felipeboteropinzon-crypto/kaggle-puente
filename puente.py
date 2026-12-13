@@ -155,6 +155,73 @@ class Puente:
                 _numeros(datos, os.path.relpath(ruta, out), cifras)
         return {"cantidad": len(cifras), "cifras": dict(list(cifras.items())[:MAX_CIFRAS])}
 
+    # --- Sonda del id de sesión (13 dic 2026). Solo imprime nombres de campos, números y estados.
+    def _crudo(self, url, cuerpo, extra=None):
+        import requests
+        tok = secretos()[0]
+        h = {"Authorization": "Bearer " + tok, "Content-Type": "application/json",
+             "Accept": "application/json, text/event-stream"}
+        h.update(extra or {})
+        r = requests.post(url, json=cuerpo, headers=h, timeout=60)
+        try:
+            txt = r.text
+            if "text/event-stream" in r.headers.get("Content-Type", ""):
+                datos = [l[5:].strip() for l in txt.splitlines() if l.startswith("data:")]
+                txt = datos[-1] if datos else "{}"
+            js = json.loads(txt)
+        except Exception:
+            js = None
+        return r.status_code, js, r.headers
+
+    def sonda_sesion(self, ref, version):
+        u, s = ref_valida(ref)
+        vl = etiqueta(version)
+        out = {}
+        base = "https://api.kaggle.com/v1/kernels.KernelsApiService/"
+        q = {"userName": u, "kernelSlug": s, "versionLabel": vl}
+        for nombre in ("GetKernelSessionStatus", "GetKernel"):
+            try:
+                c, js, _ = self._crudo(base + nombre, q)
+                out["api_" + nombre] = {"http": c, "campos": _esqueleto(js)}
+            except Exception as e:
+                out["api_" + nombre] = type(e).__name__
+        try:
+            c, js, h = self._crudo("https://www.kaggle.com/mcp", {"jsonrpc": "2.0", "id": 1,
+                "method": "initialize", "params": {"protocolVersion": "2025-06-18",
+                "capabilities": {}, "clientInfo": {"name": "puente", "version": "1"}}})
+            sid = h.get("Mcp-Session-Id")
+            ex = {"Mcp-Session-Id": sid} if sid else {}
+            self._crudo("https://www.kaggle.com/mcp", {"jsonrpc": "2.0",
+                        "method": "notifications/initialized"}, ex)
+            for i, herr in enumerate(("get_notebook_session_status", "get_notebook_info"), 2):
+                c, js, _ = self._crudo("https://www.kaggle.com/mcp", {"jsonrpc": "2.0", "id": i,
+                    "method": "tools/call", "params": {"name": herr, "arguments": {"request": {
+                        "userName": u, "kernelSlug": s, "versionLabel": vl, "hasVersionLabel": True}}}}, ex)
+                campos = _esqueleto(js)
+                for parte in ((js or {}).get("result") or {}).get("content") or []:
+                    try:
+                        campos.update({"texto." + k: v for k, v in _esqueleto(json.loads(parte.get("text") or "")).items()})
+                    except Exception:
+                        pass
+                out["mcp_" + herr] = {"http": c, "campos": campos}
+        except Exception as e:
+            out["mcp"] = type(e).__name__
+        kid = None
+        try:
+            kid = self.meta(ref).get("id")
+        except Exception:
+            pass
+        for svc in ("kernels.KernelsService/ListKernelVersions",
+                    "kernels.LegacyKernelsService/ListKernelVersions",
+                    "kernels.KernelsService/ListKernelSessions"):
+            try:
+                c, js, _ = self._crudo("https://www.kaggle.com/api/i/" + svc,
+                                       {"kernelId": kid, "pageSize": 50})
+                out["web_" + svc] = {"http": c, "campos": _esqueleto(js)}
+            except Exception as e:
+                out["web_" + svc] = type(e).__name__
+        return out
+
     def relanzar(self, ref):
         ref_valida(ref)
         d = tempfile.mkdtemp()
@@ -168,6 +235,30 @@ class Puente:
         m = re.search(r"version\s+(\d+)", linea, re.I)
         return {"ok": sube.returncode == 0, "version_nueva": int(m.group(1)) if m else None,
                 "codigo": sube.returncode}
+
+
+def _esqueleto(x, prefijo="", acc=None):
+    """Nombres de campos con números enteros y estados; nunca textos libres ni direcciones."""
+    acc = {} if acc is None else acc
+    if len(acc) >= 150:
+        return acc
+    if isinstance(x, dict):
+        for k, v in x.items():
+            _esqueleto(v, f"{prefijo}.{k}" if prefijo else str(k), acc)
+    elif isinstance(x, list):
+        for i, v in enumerate(x[:40]):
+            _esqueleto(v, f"{prefijo}[{i}]", acc)
+    elif isinstance(x, bool) or x is None:
+        acc[prefijo] = x
+    elif isinstance(x, (int, float)):
+        acc[prefijo] = x
+    elif isinstance(x, str):
+        clave = prefijo.lower()
+        if re.fullmatch(r"\d{1,15}", x) or any(w in clave for w in ("status", "estado", "code", "message", "error")) and len(x) < 200:
+            acc[prefijo] = x
+        else:
+            acc[prefijo] = "<texto>"
+    return acc
 
 
 def _numeros(x, prefijo, acc):
@@ -212,6 +303,8 @@ def main():
                 res = p.salidas(ref)
             elif op == "cifras":
                 res = p.cifras(ref)
+            elif op == "sonda_sesion":
+                res = p.sonda_sesion(ref, va)
             elif op == "relanzar":
                 res = p.relanzar(ref)
             else:

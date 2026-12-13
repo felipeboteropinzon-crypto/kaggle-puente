@@ -9,7 +9,7 @@ on:
         description: "Qué hacer"
         required: true
         type: choice
-        options: [cuadernos, cuota, estado, meta, versiones, salidas, cifras, relanzar]
+        options: [cuadernos, cuota, estado, meta, versiones, salidas, cifras, relanzar, sonda_sesion]
       ref:
         description: "Cuaderno: usuario/slug (no hace falta para cuadernos ni cuota)"
         required: false
