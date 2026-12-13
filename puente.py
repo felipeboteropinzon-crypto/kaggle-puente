@@ -235,6 +235,46 @@ class Puente:
                 out[f"cuerpo{i}"] = type(e).__name__
         return out
 
+    def sonda_logs(self, ref, version=""):
+        import requests
+        from urllib.parse import urlsplit
+        u, s = ref_valida(ref)
+        tok = secretos()[0]
+        h = {"Authorization": "Bearer " + tok, "Content-Type": "application/json"}
+        base = "https://api.kaggle.com/v1/kernels.KernelsApiService/"
+
+        def cifras_ruta(url):
+            return re.findall(r"\d{6,}", urlsplit(url or "").path)
+
+        out = {}
+        for v in [x for x in (version or "28,30,31,32,33").split(",") if x.strip()]:
+            fila = {}
+            q = {"userName": u, "kernelSlug": s, "versionLabel": etiqueta(v)}
+            try:
+                r = requests.post(base + "GetKernelSessionLogsStream", json=dict(q, waitForLogsUrlSeconds=0),
+                                  headers=h, timeout=40, allow_redirects=False, stream=True)
+                fila["logs"] = {"http": r.status_code, "tipo": r.headers.get("Content-Type", ""),
+                                "cifras_location": cifras_ruta(r.headers.get("Location"))}
+                r.close()
+            except Exception as e:
+                fila["logs"] = type(e).__name__
+            try:
+                r = requests.post(base + "ListKernelSessionOutput", json=q, headers=h, timeout=40)
+                js = r.json() if "json" in r.headers.get("Content-Type", "") else {}
+                fila["salida"] = {"http": r.status_code, "n": len(js.get("files") or []),
+                                  "cifras_url": sorted({c for f in (js.get("files") or [])[:20]
+                                                        for c in cifras_ruta(f.get("url"))})}
+            except Exception as e:
+                fila["salida"] = type(e).__name__
+            try:
+                r = requests.post(base + "DownloadKernelOutput", json={"ownerSlug": u, "kernelSlug": s,
+                                  "versionNumber": int(v)}, headers=h, timeout=40, allow_redirects=False)
+                fila["descarga"] = {"http": r.status_code, "cifras_location": cifras_ruta(r.headers.get("Location"))}
+            except Exception as e:
+                fila["descarga"] = type(e).__name__
+            out["v" + v.strip()] = fila
+        return out
+
     def relanzar(self, ref):
         ref_valida(ref)
         d = tempfile.mkdtemp()
@@ -316,6 +356,8 @@ def main():
                 res = p.salidas(ref)
             elif op == "cifras":
                 res = p.cifras(ref)
+            elif op == "sonda_logs":
+                res = p.sonda_logs(ref, va)
             elif op == "sonda_web":
                 res = p.sonda_web(ref, va)
             elif op == "sonda_sesion":
