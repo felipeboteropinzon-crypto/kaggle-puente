@@ -232,7 +232,12 @@ class Puente:
         def cambiar(src):
             if src.count(ANCLA_METRICAS) != 1 or "metricas_asr_real_v3.json" in src:
                 return None
-            return src.replace(ANCLA_METRICAS, NUEVO_METRICAS)
+            linea = next(l for l in src.splitlines() if ANCLA_METRICAS in l)
+            if linea != linea.lstrip() or not re.search(r"^import [^\n]*\bos\b", src, re.M):
+                return None  # el ancla debe estar sin sangría y la sonda debe importar os
+            nuevo = src.replace(ANCLA_METRICAS, NUEVO_METRICAS)
+            compile(nuevo, "sonda", "exec")
+            return nuevo
 
         sondas = {}
 
@@ -312,10 +317,9 @@ class Puente:
                   "exec(", "/kaggle/input", "!", "%run", "subprocess", "base64", "http", "import ", "zlib", "open(")
         filas = []
         for c in celdas:
-            m = re.search(r"Sonda[^.\n\"]{0,70}", c[:400])
             filas.append({"sha256": hashlib.sha256(c.encode()).hexdigest(),
                           "sha256_sin_espacios_finales": hashlib.sha256(c.strip().encode()).hexdigest(),
-                          "lineas": c.count("\n") + 1, "caracteres": len(c), "titulo": m.group(0) if m else "",
+                          "lineas": c.count("\n") + 1, "caracteres": len(c),
                           "marcas": {k: c.count(k) for k in marcas}})
         return {"tipo": os.path.splitext(fuentes[0])[1], "celdas": filas}
 
@@ -371,17 +375,21 @@ class Puente:
             for n in sorted(nombres):
                 if not n.lower().endswith(".json"):
                     continue
+                ruta = os.path.join(raiz, n)
+                if os.path.getsize(ruta) > MAX_JSON_MB * 1024 * 1024:
+                    continue
                 try:
-                    d = json.load(open(os.path.join(raiz, n), encoding="utf-8"))
+                    d = json.load(open(ruta, encoding="utf-8"))
                 except Exception:
                     continue
                 if not isinstance(d, dict):
                     continue
                 c = d.get("candidatos", {}) if isinstance(d.get("candidatos"), dict) else {}
                 req = {"referencias": bool(d.get("referencias")), "referencia_dudosa": "referencia_dudosa" in d,
-                       "n_audios_10_o_mas": (d.get("n_audios") or 0) >= 10}
+                       "n_audios_10_o_mas": isinstance(d.get("n_audios"), int) and d["n_audios"] >= 10}
                 for k, v in c.items():
                     v = v if isinstance(v, dict) else {}
+                    k = k if re.fullmatch(r"[A-Za-z0-9_\-]{1,20}", str(k)) else "candidato"
                     req[k + "_hipotesis"] = bool(v.get("hipotesis"))
                     req[k + "_mediana"] = v.get("mediana") is not None
                     req[k + "_wer_sin_peor"] = "wer_sin_peor_audio_INFORMATIVO" in v
@@ -415,51 +423,69 @@ class Puente:
                            "texto": re.sub(r"\s+", " ", r.text)[:200]}
         return res
 
-    MCP_PERMITIDAS = {"get_accelerator_quota", "get_notebook_session_status", "list_notebook_session_output",
-                      "cancel_notebook_session", "list_notebook_files", "get_user_profile", "search_notebooks"}
-    MCP_CLAVES_FUERA = re.compile(r"(source|code|text|content|log|script|body|output_text|stdout|stderr)$", re.I)
+    # Por herramienta, solo estos campos salen al registro público (lista de permitidos, no de prohibidos).
+    MCP_CAMPOS = {"get_accelerator_quota": None,  # None = solo números y booleanos
+                  "get_notebook_session_status": {"status"},
+                  "list_notebook_session_output": {"fileName", "file_name", "size", "totalBytes"},
+                  "list_notebook_files": {"fileName", "file_name", "name", "size"}}
 
     def mcp(self, herramienta, argumentos):
-        """Llama una herramienta del MCP oficial de Kaggle con la llave KGAT. Solo herramientas de control
-        (lista MCP_PERMITIDAS) y la respuesta sale filtrada: sin código, textos largos ni registros."""
+        """Llama una herramienta de LECTURA del MCP oficial de Kaggle con la llave KGAT.
+        Solo las de MCP_CAMPOS, y de cada respuesta solo sus campos permitidos (cancelar va por `cancelar`)."""
         import requests
-        if herramienta not in self.MCP_PERMITIDAS:
+        if herramienta not in self.MCP_CAMPOS:
             raise ValueError("herramienta no permitida en el puente público")
+        permitidos = self.MCP_CAMPOS[herramienta]
         args = json.loads(argumentos or "{}")
+        url = "https://www.kaggle.com/mcp"
         cab = {"Authorization": "Bearer " + secretos()[0], "Content-Type": "application/json",
                "Accept": "application/json, text/event-stream"}
 
-        def leer(r):
+        def leer(r, ident):
             for l in r.text.splitlines():
                 if l.startswith("data:"):
-                    return json.loads(l[5:])
-            return r.json()
+                    try:
+                        d = json.loads(l[5:])
+                    except Exception:
+                        continue
+                    if d.get("id") == ident:
+                        return d
+            try:
+                d = r.json()
+                return d if d.get("id") == ident else {}
+            except Exception:
+                return {}
 
-        r = requests.post("https://www.kaggle.com/mcp", headers=cab, timeout=60, json={
+        r = requests.post(url, headers=cab, timeout=60, json={
             "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18",
             "capabilities": {}, "clientInfo": {"name": "puente", "version": "1"}}})
         sid = r.headers.get("Mcp-Session-Id")
         if sid:
             cab["Mcp-Session-Id"] = sid
-        r = requests.post("https://www.kaggle.com/mcp", headers=cab, timeout=120, json={
+        requests.post(url, headers=cab, timeout=30, json={"jsonrpc": "2.0", "method": "notifications/initialized"})
+        r = requests.post(url, headers=cab, timeout=120, json={
             "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": herramienta, "arguments": args}})
-        d = leer(r).get("result") or {}
+        d = leer(r, 2).get("result") or {}
+
+        def tomar(x):
+            if isinstance(x, dict):
+                return {k: tomar(v) for k, v in x.items()
+                        if (permitidos is None and isinstance(v, (int, float, dict, list)))
+                        or (permitidos is not None and (k in permitidos or isinstance(v, (dict, list))))}
+            if isinstance(x, list):
+                return [y for y in (tomar(v) for v in x[:100]) if y not in ({}, [])]
+            if isinstance(x, (int, float)):
+                return x
+            if isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9_.\-/ ]{1,80}", x):
+                return x
+            return "…"
         partes = []
         for c in d.get("content", []):
             try:
-                partes.append(json.loads(c.get("text", "")))
+                partes.append(tomar(json.loads(c.get("text", ""))))
             except Exception:
-                partes.append({"mensaje": (c.get("text") or "")[:80]})
-
-        def filtrar(x):
-            if isinstance(x, dict):
-                return {k: filtrar(v) for k, v in x.items() if not self.MCP_CLAVES_FUERA.search(k)}
-            if isinstance(x, list):
-                return [filtrar(v) for v in x[:50]]
-            if isinstance(x, str):
-                return x if len(x) <= 120 else x[:60] + "…"
-            return x
-        return {"http": r.status_code, "error": bool(d.get("isError")), "resultado": filtrar(partes)}
+                pass  # un texto que no es JSON (p. ej. un mensaje de error) no sale
+        return {"http": r.status_code, "error": bool(d.get("isError")), "resultado": partes}
 
     def relanzar(self, ref):
         ref_valida(ref)
@@ -485,7 +511,10 @@ def _numeros(x, prefijo, acc):
     if isinstance(x, (int, float)):
         acc[prefijo] = x
     elif isinstance(x, dict):
-        for k, v in x.items():
+        for i, (k, v) in enumerate(x.items()):
+            k = str(k)
+            if not re.fullmatch(r"[A-Za-z0-9_\-]{1,40}", k):
+                k = f"clave{i}"  # una clave con texto libre (p. ej. una frase) no sale al registro público
             _numeros(v, f"{prefijo}.{k}", acc)
     elif isinstance(x, list):
         for i, v in enumerate(x[:50]):
