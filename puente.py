@@ -157,125 +157,6 @@ class Puente:
                 _numeros(datos, os.path.relpath(ruta, out), cifras)
         return {"cantidad": len(cifras), "cifras": dict(list(cifras.items())[:MAX_CIFRAS])}
 
-    # --- Sonda del id de sesión (13 dic 2026). Solo imprime nombres de campos, números y estados.
-    def _crudo(self, url, cuerpo, extra=None):
-        import requests
-        tok = secretos()[0]
-        h = {"Authorization": "Bearer " + tok, "Content-Type": "application/json",
-             "Accept": "application/json, text/event-stream"}
-        h.update(extra or {})
-        r = requests.post(url, json=cuerpo, headers=h, timeout=60)
-        try:
-            txt = r.text
-            if "text/event-stream" in r.headers.get("Content-Type", ""):
-                datos = [l[5:].strip() for l in txt.splitlines() if l.startswith("data:")]
-                txt = datos[-1] if datos else "{}"
-            js = json.loads(txt)
-        except Exception:
-            js = None
-        return r.status_code, js, r.headers
-
-    def sonda_sesion(self, ref, version):
-        u, s = ref_valida(ref)
-        vl = etiqueta(version)
-        out = {}
-        base = "https://api.kaggle.com/v1/kernels.KernelsApiService/"
-        q = {"userName": u, "kernelSlug": s, "versionLabel": vl}
-        for nombre in ("GetKernelSessionStatus", "GetKernel"):
-            try:
-                c, js, _ = self._crudo(base + nombre, q)
-                out["api_" + nombre] = {"http": c, "campos": _esqueleto(js)}
-            except Exception as e:
-                out["api_" + nombre] = type(e).__name__
-        try:
-            c, js, h = self._crudo("https://www.kaggle.com/mcp", {"jsonrpc": "2.0", "id": 1,
-                "method": "initialize", "params": {"protocolVersion": "2025-06-18",
-                "capabilities": {}, "clientInfo": {"name": "puente", "version": "1"}}})
-            sid = h.get("Mcp-Session-Id")
-            ex = {"Mcp-Session-Id": sid} if sid else {}
-            self._crudo("https://www.kaggle.com/mcp", {"jsonrpc": "2.0",
-                        "method": "notifications/initialized"}, ex)
-            for i, herr in enumerate(("get_notebook_session_status", "get_notebook_info"), 2):
-                c, js, _ = self._crudo("https://www.kaggle.com/mcp", {"jsonrpc": "2.0", "id": i,
-                    "method": "tools/call", "params": {"name": herr, "arguments": {"request": {
-                        "userName": u, "kernelSlug": s, "versionLabel": vl, "hasVersionLabel": True}}}}, ex)
-                campos = _esqueleto(js)
-                for parte in ((js or {}).get("result") or {}).get("content") or []:
-                    try:
-                        campos.update({"texto." + k: v for k, v in _esqueleto(json.loads(parte.get("text") or "")).items()})
-                    except Exception:
-                        pass
-                out["mcp_" + herr] = {"http": c, "campos": campos}
-        except Exception as e:
-            out["mcp"] = type(e).__name__
-        kid = None
-        try:
-            kid = self.meta(ref).get("id")
-        except Exception:
-            pass
-        for svc in ("kernels.KernelsService/ListKernelVersions",
-                    "kernels.LegacyKernelsService/ListKernelVersions",
-                    "kernels.KernelsService/ListKernelSessions"):
-            try:
-                c, js, _ = self._crudo("https://www.kaggle.com/api/i/" + svc,
-                                       {"kernelId": kid, "pageSize": 50})
-                out["web_" + svc] = {"http": c, "campos": _esqueleto(js)}
-            except Exception as e:
-                out["web_" + svc] = type(e).__name__
-        return out
-
-    def sonda_web(self, ref, version=""):
-        kid = self.meta(ref).get("id")
-        out = {}
-        url = "https://www.kaggle.com/api/i/kernels.KernelsService/ListKernelSessions"
-        for i, cuerpo in enumerate(({}, {"pageSize": 100}, {"kernelId": kid, "pageSize": 100},
-                                    {"includeCompleted": False}, {"kernelIds": [kid]})):
-            try:
-                c, js, _ = self._crudo(url, cuerpo)
-                out[f"cuerpo{i}"] = {"pide": sorted(cuerpo), "http": c, "campos": _esqueleto(js)}
-            except Exception as e:
-                out[f"cuerpo{i}"] = type(e).__name__
-        return out
-
-    def sonda_logs(self, ref, version=""):
-        import requests
-        from urllib.parse import urlsplit
-        u, s = ref_valida(ref)
-        tok = secretos()[0]
-        h = {"Authorization": "Bearer " + tok, "Content-Type": "application/json"}
-        base = "https://api.kaggle.com/v1/kernels.KernelsApiService/"
-
-        def cifras_ruta(url):
-            return re.findall(r"\d{6,}", urlsplit(url or "").path)
-
-        out = {}
-        for v in [x for x in (version or "28,30,31,32,33").split(",") if x.strip()]:
-            fila = {}
-            q = {"userName": u, "kernelSlug": s, "versionLabel": etiqueta(v)}
-            try:
-                r = requests.post(base + "GetKernelSessionLogsStream", json=dict(q, waitForLogsUrlSeconds=0),
-                                  headers=h, timeout=40, allow_redirects=False, stream=True)
-                fila["logs"] = {"http": r.status_code, "tipo": r.headers.get("Content-Type", ""),
-                                "cifras_location": cifras_ruta(r.headers.get("Location"))}
-                r.close()
-            except Exception as e:
-                fila["logs"] = type(e).__name__
-            try:
-                r = requests.post(base + "ListKernelSessionOutput", json=q, headers=h, timeout=40)
-                js = r.json() if "json" in r.headers.get("Content-Type", "") else {}
-                fila["salida"] = {"http": r.status_code, "n": len(js.get("files") or []),
-                                  "cifras_url": sorted({c for f in (js.get("files") or [])[:20]
-                                                        for c in cifras_ruta(f.get("url"))})}
-            except Exception as e:
-                fila["salida"] = type(e).__name__
-            try:
-                r = requests.post(base + "DownloadKernelOutput", json={"ownerSlug": u, "kernelSlug": s,
-                                  "versionNumber": int(v)}, headers=h, timeout=40, allow_redirects=False)
-                fila["descarga"] = {"http": r.status_code, "cifras_location": cifras_ruta(r.headers.get("Location"))}
-            except Exception as e:
-                fila["descarga"] = type(e).__name__
-            out["v" + v.strip()] = fila
-        return out
 
     def id_sesion(self, ref, version):
         """Id de la sesión (scriptVersionId) de una versión. La API pública no lo da directo;
@@ -335,29 +216,6 @@ class Puente:
                 "codigo": sube.returncode}
 
 
-def _esqueleto(x, prefijo="", acc=None):
-    """Nombres de campos con números enteros y estados; nunca textos libres ni direcciones."""
-    acc = {} if acc is None else acc
-    if len(acc) >= 150:
-        return acc
-    if isinstance(x, dict):
-        for k, v in x.items():
-            _esqueleto(v, f"{prefijo}.{k}" if prefijo else str(k), acc)
-    elif isinstance(x, list):
-        for i, v in enumerate(x[:40]):
-            _esqueleto(v, f"{prefijo}[{i}]", acc)
-    elif isinstance(x, bool) or x is None:
-        acc[prefijo] = x
-    elif isinstance(x, (int, float)):
-        acc[prefijo] = x
-    elif isinstance(x, str):
-        clave = prefijo.lower()
-        if re.fullmatch(r"\d{1,15}", x) or any(w in clave for w in ("status", "estado", "code", "message", "error", "slug", "time", "date", "version", "type")) and len(x) < 200:
-            acc[prefijo] = x
-        else:
-            acc[prefijo] = "<texto>"
-    return acc
-
 
 def _numeros(x, prefijo, acc):
     if len(acc) >= MAX_CIFRAS * 2:
@@ -405,12 +263,6 @@ def main():
                 res = p.cancelar(ref, va)
             elif op == "sesion":
                 res = {"version": va, "id_sesion": p.id_sesion(ref, va)}
-            elif op == "sonda_logs":
-                res = p.sonda_logs(ref, va)
-            elif op == "sonda_web":
-                res = p.sonda_web(ref, va)
-            elif op == "sonda_sesion":
-                res = p.sonda_sesion(ref, va)
             elif op == "relanzar":
                 res = p.relanzar(ref)
             else:
