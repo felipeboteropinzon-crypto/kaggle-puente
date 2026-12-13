@@ -234,6 +234,34 @@ class Puente:
                 return None
             return src.replace(ANCLA_METRICAS, NUEVO_METRICAS)
 
+        sondas = {}
+
+        def cambiar_empaquetada(src):
+            """Celda de tools/empaquetar_cola.py del cerebro: gzip+base64 del ejecutor de cola, que lleva
+            las sondas en un diccionario también comprimido. Se abre, se cambia la sonda y se vuelve a cerrar."""
+            import gzip, base64
+            m = re.fullmatch(r"\s*import gzip,base64;exec\(gzip\.decompress\(base64\.b64decode\('([A-Za-z0-9+/=]+)'\)\)\.decode\(\)\)\s*", src)
+            if not m:
+                return None
+            codigo = gzip.decompress(base64.b64decode(m.group(1))).decode()
+            p = re.search(r"b64decode\(('([A-Za-z0-9+/=]+)')\)", codigo)
+            if not p:
+                return None
+            S = json.loads(gzip.decompress(base64.b64decode(p.group(2))).decode())
+            cambios = 0
+            for nombre, cod in S.items():
+                sondas[nombre] = {"sha256_antes": hashlib.sha256(cod.encode()).hexdigest()}
+                n = cambiar(cod)
+                if n is not None:
+                    S[nombre], cambios = n, cambios + 1
+                    sondas[nombre]["sha256_despues"] = hashlib.sha256(n.encode()).hexdigest()
+            if cambios != 1:
+                return None
+            carga = base64.b64encode(gzip.compress(json.dumps(S).encode(), 9)).decode()
+            codigo = codigo.replace(p.group(1), repr(carga), 1)
+            return ("import gzip,base64;exec(gzip.decompress(base64." + "b64decode('"
+                    + base64.b64encode(gzip.compress(codigo.encode(), 9)).decode() + "')).decode())")
+
         if ruta.endswith(".ipynb"):
             nb = json.loads(texto)
             hechos, codigo = 0, []
@@ -241,12 +269,12 @@ class Puente:
                 if c.get("cell_type") != "code":
                     continue
                 src = c["source"] if isinstance(c["source"], str) else "".join(c["source"])
-                nuevo = cambiar(src)
+                nuevo = cambiar(src) or cambiar_empaquetada(src)
                 if nuevo is not None:
                     c["source"], hechos, src = nuevo, hechos + 1, nuevo
                 codigo.append(src)
             if hechos != 1:
-                return {"ok": False, "paso": "aplicar el cambio", "celdas_cambiadas": hechos, "sha256_antes": antes}
+                return {"ok": False, "paso": "aplicar el cambio", "celdas_cambiadas": hechos, "sha256_antes": antes, "sondas": sondas}
             open(ruta, "w", encoding="utf-8").write(json.dumps(nb, ensure_ascii=False, indent=1))
             despues = hashlib.sha256("\n".join(codigo).encode()).hexdigest()
         else:
@@ -259,7 +287,7 @@ class Puente:
                               capture_output=True, text=True, timeout=300)
         linea = next((l for l in (sube.stdout or "").splitlines() if "version" in l.lower()), "")
         m = re.search(r"version\s+(\d+)", linea, re.I)
-        return {"ok": sube.returncode == 0, "tipo": os.path.splitext(ruta)[1],
+        return {"ok": sube.returncode == 0, "tipo": os.path.splitext(ruta)[1], "sondas": sondas,
                 "sha256_antes": antes, "sha256_codigo_despues": despues,
                 "version_nueva": int(m.group(1)) if m else None, "codigo": sube.returncode}
 
