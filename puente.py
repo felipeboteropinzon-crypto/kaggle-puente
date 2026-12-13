@@ -323,7 +323,7 @@ class Puente:
         """Prueba el MCP oficial de Kaggle (https://www.kaggle.com/mcp) con la llave KGAT en la cabecera
         Authorization: Bearer. Solo devuelve el código HTTP, cuántas herramientas hay y sus nombres."""
         import requests
-        url, t = "https://www.kaggle.com/mcp", self._t()
+        url, t = "https://www.kaggle.com/mcp", secretos()[0]
         cab = {"Authorization": "Bearer " + t, "Content-Type": "application/json",
                "Accept": "application/json, text/event-stream"}
 
