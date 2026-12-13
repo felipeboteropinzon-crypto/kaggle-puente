@@ -20,3 +20,13 @@ La operación `sesion` da solo el id de sesión de una versión.
   `metricas_asr_real_v3.json` y sube una versión nueva (que arranca sola). Sirve con la sonda suelta o
   dentro de la celda empaquetada de la cola. Solo imprime huellas sha256.
 - `huella`: sha256 por celda y conteo de marcas genéricas. Nunca imprime código.
+
+## Ciclo completo y MCP oficial (13 dic 2026)
+
+Alias: `cola` (= `cuadernos`), `lanzar` (= `relanzar`), `metricas` (= `cifras`).
+- `auditable`: sí/no por cada requisito del pre-auditor del cerebro sobre los `.json` de salida.
+- `mcp_prueba`: entra al MCP oficial `https://www.kaggle.com/mcp` con la llave KGAT (Bearer) y
+  devuelve el número y nombre de herramientas y si la cuota responde.
+- `mcp_descubrir`: qué OAuth anuncia el MCP oficial (metadatos `.well-known`).
+- `mcp`: `version_a` = herramienta, `version_b` = argumentos JSON. Solo herramientas de control
+  (estado, cuota, salidas, cancelar, archivos, perfil, búsqueda) y la respuesta sale filtrada.
