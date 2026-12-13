@@ -72,7 +72,9 @@ class Puente:
         filas = []
         for x in lista:
             ref = getattr(x, "ref", "")
-            fila = {"ref": ref,
+            import hashlib
+            publico = re.fullmatch(r"[^/]+/notebook[0-9a-f]{10}", ref or "") or ref == os.environ.get("REF", "").strip()
+            fila = {"ref": ref if publico else "cuaderno-" + hashlib.sha256(ref.encode()).hexdigest()[:10],
                     "ultima_corrida": str(getattr(x, "last_run_time", ""))}
             try:
                 fila.update(self.estado(ref))

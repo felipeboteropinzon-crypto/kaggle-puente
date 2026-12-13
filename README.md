@@ -28,5 +28,5 @@ Alias: `cola` (= `cuadernos`), `lanzar` (= `relanzar`), `metricas` (= `cifras`).
 - `mcp_prueba`: entra al MCP oficial `https://www.kaggle.com/mcp` con la llave KGAT (Bearer) y
   devuelve el número y nombre de herramientas y si la cuota responde.
 - `mcp_descubrir`: qué OAuth anuncia el MCP oficial (metadatos `.well-known`).
-- `mcp`: `version_a` = herramienta, `version_b` = argumentos JSON. Solo herramientas de control
-  (estado, cuota, salidas, cancelar, archivos, perfil, búsqueda) y la respuesta sale filtrada.
+- `mcp`: `version_a` = herramienta, `version_b` = argumentos JSON. Solo lectura: estado, cuota, salidas y archivos del
+  cuaderno; de cada respuesta salen solo los campos permitidos (lista MCP_CAMPOS). Cancelar va por `cancelar`.
