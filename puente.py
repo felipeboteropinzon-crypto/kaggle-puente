@@ -415,6 +415,52 @@ class Puente:
                            "texto": re.sub(r"\s+", " ", r.text)[:200]}
         return res
 
+    MCP_PERMITIDAS = {"get_accelerator_quota", "get_notebook_session_status", "list_notebook_session_output",
+                      "cancel_notebook_session", "list_notebook_files", "get_user_profile", "search_notebooks"}
+    MCP_CLAVES_FUERA = re.compile(r"(source|code|text|content|log|script|body|output_text|stdout|stderr)$", re.I)
+
+    def mcp(self, herramienta, argumentos):
+        """Llama una herramienta del MCP oficial de Kaggle con la llave KGAT. Solo herramientas de control
+        (lista MCP_PERMITIDAS) y la respuesta sale filtrada: sin código, textos largos ni registros."""
+        import requests
+        if herramienta not in self.MCP_PERMITIDAS:
+            raise ValueError("herramienta no permitida en el puente público")
+        args = json.loads(argumentos or "{}")
+        cab = {"Authorization": "Bearer " + secretos()[0], "Content-Type": "application/json",
+               "Accept": "application/json, text/event-stream"}
+
+        def leer(r):
+            for l in r.text.splitlines():
+                if l.startswith("data:"):
+                    return json.loads(l[5:])
+            return r.json()
+
+        r = requests.post("https://www.kaggle.com/mcp", headers=cab, timeout=60, json={
+            "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18",
+            "capabilities": {}, "clientInfo": {"name": "puente", "version": "1"}}})
+        sid = r.headers.get("Mcp-Session-Id")
+        if sid:
+            cab["Mcp-Session-Id"] = sid
+        r = requests.post("https://www.kaggle.com/mcp", headers=cab, timeout=120, json={
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": herramienta, "arguments": args}})
+        d = leer(r).get("result") or {}
+        partes = []
+        for c in d.get("content", []):
+            try:
+                partes.append(json.loads(c.get("text", "")))
+            except Exception:
+                partes.append({"mensaje": (c.get("text") or "")[:80]})
+
+        def filtrar(x):
+            if isinstance(x, dict):
+                return {k: filtrar(v) for k, v in x.items() if not self.MCP_CLAVES_FUERA.search(k)}
+            if isinstance(x, list):
+                return [filtrar(v) for v in x[:50]]
+            if isinstance(x, str):
+                return x if len(x) <= 120 else x[:60] + "…"
+            return x
+        return {"http": r.status_code, "error": bool(d.get("isError")), "resultado": filtrar(partes)}
+
     def relanzar(self, ref):
         ref_valida(ref)
         d = tempfile.mkdtemp()
@@ -481,6 +527,8 @@ def main():
                 res = p.huella(ref)
             elif op == "agregar_metricas":
                 res = p.agregar_metricas(ref)
+            elif op == "mcp":
+                res = p.mcp(va, vb)
             elif op == "mcp_descubrir":
                 res = p.mcp_descubrir()
             elif op == "mcp_prueba":
