@@ -15,6 +15,7 @@ Operaciones:
   cifras REF             solo los valores numéricos de los .json de salida (máximo 300)
   cancelar REF "28,30"   cancela esas versiones si están en QUEUED o RUNNING y relee el estado
   sesion REF V           id de sesión (scriptVersionId) de la versión V
+  agregar_metricas REF   arreglo puntual de la sonda ASR v3: guarda su JSON como archivo y la corre
   relanzar REF           baja el cuaderno tal cual y lo vuelve a subir: corre una versión nueva
                          con el mismo código, datos y acelerador (gasta cuota de GPU de Kaggle)
 """
@@ -24,6 +25,15 @@ REF_OK = re.compile(r"^[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_.-]{1,100}$")
 MAX_VERSIONES, MAX_CIFRAS, MAX_JSON_MB = 40, 300, 5
 AVISO_CUOTA = ("La página de Kaggle da 30 h de GPU por semana; la API no da el total semanal "
                "correcto, así que disponible = 30 h menos las usadas.")
+
+
+ANCLA_METRICAS = ("log('JSON', json.dumps({'veredicto': v, 'n_audios': N, 'candidatos': res}, ensure_ascii=False)); "
+                  "log('FIN')")
+NUEVO_METRICAS = ("log('JSON', json.dumps({'veredicto': v, 'n_audios': N, 'candidatos': res}, ensure_ascii=False))\n"
+                  "_m = '/kaggle/working' if os.path.isdir('/kaggle/working') else '.'; json.dump({'veredicto': v, "
+                  "'n_audios': N, 'candidatos': res}, open(os.path.join(_m, 'metricas_asr_real_v3.json'), 'w'), "
+                  "ensure_ascii=False); log('METRICAS', os.path.join(_m, 'metricas_asr_real_v3.json'))\n"
+                  "log('FIN')")
 
 
 def secretos():
@@ -201,6 +211,58 @@ class Puente:
             filas.append(fila)
         return filas
 
+    def agregar_metricas(self, ref):
+        """Arreglo puntual (13 dic 2026): la sonda ASR real v3 solo imprimía su JSON en el registro;
+        se le agrega una línea que lo guarda como archivo .json de salida, y se vuelve a correr.
+        El código del cuaderno nunca se imprime: solo huellas sha256 y si el cambio aplicó."""
+        import hashlib, glob
+        ref_valida(ref)
+        d = tempfile.mkdtemp()
+        baja = subprocess.run(["kaggle", "kernels", "pull", ref, "-p", d, "-m"],
+                              capture_output=True, text=True, timeout=300)
+        if baja.returncode != 0:
+            return {"ok": False, "paso": "bajar el cuaderno", "codigo": baja.returncode}
+        fuentes = [p for p in glob.glob(os.path.join(d, "*")) if p.endswith((".ipynb", ".py"))]
+        if len(fuentes) != 1:
+            return {"ok": False, "paso": "encontrar el código", "archivos": len(fuentes)}
+        ruta = fuentes[0]
+        texto = open(ruta, encoding="utf-8").read()
+        antes = hashlib.sha256(texto.encode()).hexdigest()
+
+        def cambiar(src):
+            if src.count(ANCLA_METRICAS) != 1 or "metricas_asr_real_v3.json" in src:
+                return None
+            return src.replace(ANCLA_METRICAS, NUEVO_METRICAS)
+
+        if ruta.endswith(".ipynb"):
+            nb = json.loads(texto)
+            hechos, codigo = 0, []
+            for c in nb.get("cells", []):
+                if c.get("cell_type") != "code":
+                    continue
+                src = c["source"] if isinstance(c["source"], str) else "".join(c["source"])
+                nuevo = cambiar(src)
+                if nuevo is not None:
+                    c["source"], hechos, src = nuevo, hechos + 1, nuevo
+                codigo.append(src)
+            if hechos != 1:
+                return {"ok": False, "paso": "aplicar el cambio", "celdas_cambiadas": hechos, "sha256_antes": antes}
+            open(ruta, "w", encoding="utf-8").write(json.dumps(nb, ensure_ascii=False, indent=1))
+            despues = hashlib.sha256("\n".join(codigo).encode()).hexdigest()
+        else:
+            nuevo = cambiar(texto)
+            if nuevo is None:
+                return {"ok": False, "paso": "aplicar el cambio", "sha256_antes": antes}
+            open(ruta, "w", encoding="utf-8").write(nuevo)
+            despues = hashlib.sha256(nuevo.encode()).hexdigest()
+        sube = subprocess.run(["kaggle", "kernels", "push", "-p", d],
+                              capture_output=True, text=True, timeout=300)
+        linea = next((l for l in (sube.stdout or "").splitlines() if "version" in l.lower()), "")
+        m = re.search(r"version\s+(\d+)", linea, re.I)
+        return {"ok": sube.returncode == 0, "tipo": os.path.splitext(ruta)[1],
+                "sha256_antes": antes, "sha256_codigo_despues": despues,
+                "version_nueva": int(m.group(1)) if m else None, "codigo": sube.returncode}
+
     def relanzar(self, ref):
         ref_valida(ref)
         d = tempfile.mkdtemp()
@@ -263,6 +325,8 @@ def main():
                 res = p.cancelar(ref, va)
             elif op == "sesion":
                 res = {"version": va, "id_sesion": p.id_sesion(ref, va)}
+            elif op == "agregar_metricas":
+                res = p.agregar_metricas(ref)
             elif op == "relanzar":
                 res = p.relanzar(ref)
             else:
