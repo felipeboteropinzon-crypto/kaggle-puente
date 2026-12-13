@@ -390,6 +390,31 @@ class Puente:
                 filas.append({"archivo": n, "completo": all(req.values()), "requisitos": req})
         return {"archivos": len(filas), "detalle": filas}
 
+    def mcp_descubrir(self):
+        """Qué autenticación anuncia el MCP oficial a un cliente sin llave (datos públicos de OAuth)."""
+        import requests
+        res = {}
+        for u in ("https://www.kaggle.com/.well-known/oauth-protected-resource",
+                  "https://www.kaggle.com/.well-known/oauth-protected-resource/mcp",
+                  "https://www.kaggle.com/.well-known/oauth-authorization-server"):
+            try:
+                r = requests.get(u, timeout=30)
+                j = r.json() if "json" in r.headers.get("Content-Type", "") else {}
+                res[u.rsplit(".well-known/", 1)[1]] = {"http": r.status_code, **{k: j.get(k) for k in (
+                    "resource", "authorization_servers", "issuer", "authorization_endpoint", "token_endpoint",
+                    "registration_endpoint", "scopes_supported", "code_challenge_methods_supported") if k in j}}
+            except Exception as e:
+                res[u] = type(e).__name__
+        cab = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+        for nombre, cuerpo in (("inicio_sin_llave", {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "x", "version": "1"}}}),
+                ("llamada_sin_llave", {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+                "name": "get_accelerator_quota", "arguments": {"request": {}}}})):
+            r = requests.post("https://www.kaggle.com/mcp", headers=cab, json=cuerpo, timeout=30)
+            res[nombre] = {"http": r.status_code, "www_authenticate": r.headers.get("WWW-Authenticate", "")[:300],
+                           "texto": re.sub(r"\s+", " ", r.text)[:200]}
+        return res
+
     def relanzar(self, ref):
         ref_valida(ref)
         d = tempfile.mkdtemp()
@@ -456,6 +481,8 @@ def main():
                 res = p.huella(ref)
             elif op == "agregar_metricas":
                 res = p.agregar_metricas(ref)
+            elif op == "mcp_descubrir":
+                res = p.mcp_descubrir()
             elif op == "mcp_prueba":
                 res = p.mcp_prueba()
             elif op == "auditable":

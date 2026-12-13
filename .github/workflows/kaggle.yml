@@ -9,7 +9,7 @@ on:
         description: "Qué hacer"
         required: true
         type: choice
-        options: [cuadernos, cuota, estado, meta, versiones, salidas, cifras, relanzar, cancelar, sesion, agregar_metricas, huella, cola, metricas, lanzar, auditable, mcp_prueba]
+        options: [cuadernos, cuota, estado, meta, versiones, salidas, cifras, relanzar, cancelar, sesion, agregar_metricas, huella, cola, metricas, lanzar, auditable, mcp_prueba, mcp_descubrir]
       ref:
         description: "Cuaderno: usuario/slug (no hace falta para cuadernos ni cuota)"
         required: false
