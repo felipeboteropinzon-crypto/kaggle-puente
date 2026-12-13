@@ -280,13 +280,14 @@ class Puente:
         if fuentes[0].endswith(".ipynb"):
             celdas = [c["source"] if isinstance(c["source"], str) else "".join(c["source"])
                       for c in json.loads(texto).get("cells", []) if c.get("cell_type") == "code"]
-        marcas = ("log('JSON'", "json.dump(", "/kaggle/working", "@@", "FIN", "SMOKE", "def log")
+        marcas = ("log('JSON'", "json.dump(", "/kaggle/working", "@@", "FIN", "SMOKE", "def log",
+                  "exec(", "/kaggle/input", "!", "%run", "subprocess", "base64", "http", "import ", "zlib", "open(")
         filas = []
         for c in celdas:
             m = re.search(r"Sonda[^.\n\"]{0,70}", c[:400])
             filas.append({"sha256": hashlib.sha256(c.encode()).hexdigest(),
                           "sha256_sin_espacios_finales": hashlib.sha256(c.strip().encode()).hexdigest(),
-                          "lineas": c.count("\n") + 1, "titulo": m.group(0) if m else "",
+                          "lineas": c.count("\n") + 1, "caracteres": len(c), "titulo": m.group(0) if m else "",
                           "marcas": {k: c.count(k) for k in marcas}})
         return {"tipo": os.path.splitext(fuentes[0])[1], "celdas": filas}
 
