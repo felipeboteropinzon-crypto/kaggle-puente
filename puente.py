@@ -470,7 +470,8 @@ class Puente:
         def tomar(x):
             if isinstance(x, dict):
                 return {k: tomar(v) for k, v in x.items()
-                        if (permitidos is None and isinstance(v, (int, float, dict, list)))
+                        if (permitidos is None and (isinstance(v, (int, float, dict, list)) or (
+                            isinstance(v, str) and re.fullmatch(r"[0-9][0-9.:smhdTZ\- ]{0,30}", v))))
                         or (permitidos is not None and (k in permitidos or isinstance(v, (dict, list))))}
             if isinstance(x, list):
                 return [y for y in (tomar(v) for v in x[:100]) if y not in ({}, [])]
