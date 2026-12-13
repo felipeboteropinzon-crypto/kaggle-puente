@@ -222,6 +222,19 @@ class Puente:
                 out["web_" + svc] = type(e).__name__
         return out
 
+    def sonda_web(self, ref, version=""):
+        kid = self.meta(ref).get("id")
+        out = {}
+        url = "https://www.kaggle.com/api/i/kernels.KernelsService/ListKernelSessions"
+        for i, cuerpo in enumerate(({}, {"pageSize": 100}, {"kernelId": kid, "pageSize": 100},
+                                    {"includeCompleted": False}, {"kernelIds": [kid]})):
+            try:
+                c, js, _ = self._crudo(url, cuerpo)
+                out[f"cuerpo{i}"] = {"pide": sorted(cuerpo), "http": c, "campos": _esqueleto(js)}
+            except Exception as e:
+                out[f"cuerpo{i}"] = type(e).__name__
+        return out
+
     def relanzar(self, ref):
         ref_valida(ref)
         d = tempfile.mkdtemp()
@@ -254,7 +267,7 @@ def _esqueleto(x, prefijo="", acc=None):
         acc[prefijo] = x
     elif isinstance(x, str):
         clave = prefijo.lower()
-        if re.fullmatch(r"\d{1,15}", x) or any(w in clave for w in ("status", "estado", "code", "message", "error")) and len(x) < 200:
+        if re.fullmatch(r"\d{1,15}", x) or any(w in clave for w in ("status", "estado", "code", "message", "error", "slug", "time", "date", "version", "type")) and len(x) < 200:
             acc[prefijo] = x
         else:
             acc[prefijo] = "<texto>"
@@ -303,6 +316,8 @@ def main():
                 res = p.salidas(ref)
             elif op == "cifras":
                 res = p.cifras(ref)
+            elif op == "sonda_web":
+                res = p.sonda_web(ref, va)
             elif op == "sonda_sesion":
                 res = p.sonda_sesion(ref, va)
             elif op == "relanzar":
