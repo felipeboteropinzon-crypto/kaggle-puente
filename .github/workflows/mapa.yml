@@ -1,0 +1,59 @@
+# Puente al proveedor de mapas (OpenFreeMap). Solo a mano y solo el dueño; nunca en pull requests.
+name: mapa
+on:
+  workflow_dispatch:
+    inputs:
+      operacion:
+        description: "Qué hacer"
+        required: true
+        type: choice
+        options: [estado, teselas]
+      lat:
+        description: "Latitud (teselas)"
+        required: false
+        default: "5.0570"
+      lon:
+        description: "Longitud (teselas)"
+        required: false
+        default: "-75.4900"
+      radio_m:
+        description: "Radio en metros (teselas)"
+        required: false
+        default: "400"
+      nombre:
+        description: "Nombre del archivo de salida (solo letras, números y guion bajo)"
+        required: false
+        default: "palogrande"
+permissions:
+  contents: write
+concurrency:
+  group: mapa
+  cancel-in-progress: false
+jobs:
+  mapa:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install mapbox-vector-tile
+      - name: Operación
+        env:
+          OP: ${{ inputs.operacion }}
+          LAT: ${{ inputs.lat }}
+          LON: ${{ inputs.lon }}
+          RADIO_M: ${{ inputs.radio_m }}
+          NOMBRE: ${{ inputs.nombre }}
+        run: |
+          case "$NOMBRE" in (*[!A-Za-z0-9_]*) echo "nombre inválido"; exit 1;; esac
+          python3 mapa_puente.py "$OP"
+      - name: Guardar salida
+        if: inputs.operacion == 'teselas'
+        run: |
+          git config user.name "mapa-puente"; git config user.email "mapa-puente@users.noreply.github.com"
+          git add salidas
+          git commit -m "Teselas del mapa (datos públicos)" || echo "sin cambios"
+          git push

@@ -30,3 +30,8 @@ Alias: `cola` (= `cuadernos`), `lanzar` (= `relanzar`), `metricas` (= `cifras`).
 - `mcp_descubrir`: qué OAuth anuncia el MCP oficial (metadatos `.well-known`).
 - `mcp`: `version_a` = herramienta, `version_b` = argumentos JSON. Solo lectura: estado, cuota, salidas y archivos del
   cuaderno; de cada respuesta salen solo los campos permitidos (lista MCP_CAMPOS). Cancelar va por `cancelar`.
+
+## Mapa (15 dic 2026)
+Workflow `mapa` (a mano, solo el dueño): `estado` consulta OpenFreeMap; `teselas` baja los elementos del mapa
+(pista, campo, edificios…) cerca de un punto y los guarda en `salidas/teselas_<nombre>.json`. Solo datos públicos del
+mapa. Existe porque el espacio de trabajo de Claude no tiene permiso de red a tiles.openfreemap.org.
