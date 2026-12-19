@@ -507,6 +507,37 @@ class Puente:
                 pass  # un texto que no es JSON (p. ej. un mensaje de error) no sale
         return {"http": r.status_code, "error": bool(d.get("isError")), "resultado": partes}
 
+    def empujar(self, ref, carpeta, sha_esperado):
+        """Sube un cuaderno NUEVO de CPU desde cuadernos/<carpeta>/ de este repositorio (19 dic 2026, orden de Pablo).
+        Solo sube si el archivo de código tiene el sha256 esperado (el del examen sellado): lo que corre es
+        exactamente lo sellado. Nunca GPU."""
+        import hashlib
+        ref_valida(ref)
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", carpeta or ""):
+            raise ValueError("carpeta inválida")
+        if not re.fullmatch(r"[0-9a-f]{12,64}", sha_esperado or ""):
+            raise ValueError("falta el sha256 esperado del código")
+        base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cuadernos", carpeta)
+        meta_ruta = os.path.join(base, "kernel-metadata.json")
+        if not os.path.isfile(meta_ruta):
+            raise ValueError("no existe esa carpeta de cuaderno")
+        meta = json.load(open(meta_ruta, encoding="utf-8"))
+        if meta.get("id") != ref:
+            raise ValueError("el id del metadato no es el ref pedido")
+        if str(meta.get("enable_gpu", "false")).lower() == "true" or str(meta.get("enable_tpu", "false")).lower() == "true":
+            raise ValueError("este operador solo sube cuadernos de CPU")
+        codigo = os.path.join(base, os.path.basename(str(meta.get("code_file", ""))))
+        if not os.path.isfile(codigo):
+            raise ValueError("falta el archivo de código")
+        huella = hashlib.sha256(open(codigo, "rb").read()).hexdigest()
+        if not huella.startswith(sha_esperado):
+            return {"ok": False, "motivo": "el código no coincide con el sha256 esperado", "sha256_12": huella[:12]}
+        sube = subprocess.run(["kaggle", "kernels", "push", "-p", base], capture_output=True, text=True, timeout=300)
+        linea = next((l for l in (sube.stdout or "").splitlines() if "version" in l.lower()), "")
+        m = re.search(r"version\s+(\d+)", linea, re.I)
+        return {"ok": sube.returncode == 0, "version_nueva": int(m.group(1)) if m else None,
+                "codigo": sube.returncode, "sha256_12": huella[:12]}
+
     def resultado(self, ref, archivo):
         """Devuelve el JSON de salida COMPLETO solo si es inocuo para un registro público (19 dic 2026):
         todo texto debe ser corto y sin frases (<= 40 caracteres, <= 4 palabras, solo letras, cifras y signos
@@ -626,6 +657,8 @@ def main():
                 res = p.auditable(ref)
             elif op in ("relanzar", "lanzar"):
                 res = p.relanzar(ref)
+            elif op == "empujar":
+                res = p.empujar(ref, va, vb)
             elif op == "resultado":
                 res = p.resultado(ref, va)
             else:
