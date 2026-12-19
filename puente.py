@@ -548,6 +548,11 @@ class Puente:
         if not logs:
             return {"ok": False, "motivo": "no hay log descargable"}
         crudo = open(logs[0], encoding="utf-8", errors="replace").read()
+        try:  # Kaggle guarda el log como lista JSON de trozos {"stream_name", "time", "data"}
+            trozos = json.loads(crudo)
+            crudo = "".join(t.get("data", "") for t in trozos if isinstance(t, dict))
+        except ValueError:
+            pass
         lineas = crudo.splitlines()
         fija = re.compile(r"@@ (?:ARCHIVOS|AUDIOS_DE_LOS_CONJUNTOS|SALTADOS|DUPLICADO|VACIO|SIN_PALABRAS|SHA|VEREDICTO|FIN)\b[A-Za-z0-9_ .:+<>=/%\-]{0,120}")
         sonda = [l.strip()[:160] for l in lineas if fija.fullmatch(l.strip())]
