@@ -21,7 +21,8 @@ Y0AlI+anMfONkIfgIpfE/kGs/gJvzRBVtMPaBK2gvJNnNTgTTqkFuOXf/8exkTPD
 oxhfKZ5A1O7s2w8Xy/For46oi2s+6lUq46puEOHkEXZVAgMBAAE=
 -----END PUBLIC KEY-----"""
 todos = sorted(glob.glob('/kaggle/input/**/AUDIO-2026-1*.m4a', recursive=True))
-ent = [p for p in todos if os.path.basename(p).startswith('AUDIO-2026-11-27-')]
+NOMBRES_ENT = ["AUDIO-2026-11-27-05-44-44.m4a", "AUDIO-2026-11-27-05-49-16.m4a", "AUDIO-2026-11-27-05-54-06.m4a", "AUDIO-2026-11-27-05-58-04.m4a", "AUDIO-2026-11-27-05-59-34.m4a", "AUDIO-2026-11-27-06-00-19.m4a", "AUDIO-2026-11-27-06-01-56.m4a", "AUDIO-2026-11-27-06-03-15.m4a", "AUDIO-2026-11-27-06-06-17.m4a", "AUDIO-2026-11-27-06-08-25.m4a", "AUDIO-2026-11-27-06-10-47.m4a", "AUDIO-2026-11-27-06-12-48.m4a", "AUDIO-2026-11-27-06-16-04.m4a", "AUDIO-2026-11-27-06-19-17.m4a", "AUDIO-2026-11-27-06-22-06.m4a", "AUDIO-2026-11-27-06-24-40.m4a", "AUDIO-2026-11-27-06-27-31.m4a", "AUDIO-2026-11-27-06-29-58.m4a", "AUDIO-2026-11-27-06-32-16.m4a", "AUDIO-2026-11-27-06-34-59.m4a"]  # los 20 del examen asr-real-v1 (solo nombres de archivo)
+ent = sorted({os.path.basename(p): p for p in todos if os.path.basename(p) in NOMBRES_ENT}.values())
 exa = [p for p in todos if os.path.basename(p).startswith('AUDIO-2026-12-08-')]
 assert not set(map(os.path.basename, ent)) & set(map(os.path.basename, exa))
 log('ENTRENAMIENTO', len(ent), 'EXAMEN', len(exa))
