@@ -16,7 +16,9 @@ Operaciones:
   cancelar REF "28,30"   cancela esas versiones si están en QUEUED o RUNNING y relee el estado
   sesion REF V           id de sesión (scriptVersionId) de la versión V
   agregar_metricas REF   arreglo puntual de la sonda ASR v3: guarda su JSON como archivo y la corre
-  lanzar_sonda REF NOMBRE sube sondas/NOMBRE.py como cuaderno privado (GPU solo si NOMBRE termina en _gpu)
+  lanzar_sonda REF NOMBRE [FUENTE] sube sondas/NOMBRE.py como cuaderno privado (GPU solo si NOMBRE termina en _gpu);
+                         FUENTE = otro cuaderno de la cuenta cuya salida privada se monta (kernel_sources)
+  llave_publica REF      la llave pública (llave_publica.pem) de la salida de un cuaderno
   sobre REF PARTE        parte del sobre.json CIFRADO de la salida (sin la llave privada no se lee)
   relanzar REF           baja el cuaderno tal cual y lo vuelve a subir: corre una versión nueva
                          con el mismo código, datos y acelerador (gasta cuota de GPU de Kaggle)
@@ -525,7 +527,7 @@ class Puente:
 
 
 
-    def lanzar_sonda(self, ref, nombre):
+    def lanzar_sonda(self, ref, nombre, fuente_cuaderno=""):
         """Sube como cuaderno PRIVADO nuevo (o versión nueva) la sonda sondas/NOMBRE.py de este repo, en CPU, con
         internet y el conjunto privado audios-prueba. La sonda es pública: no trae datos privados."""
         usuario, slug = ref_valida(ref)
@@ -537,24 +539,16 @@ class Puente:
         if not os.path.isfile(fuente):
             raise ValueError("no existe esa sonda")
         import hashlib, shutil
+        if fuente_cuaderno:
+            u2, _ = ref_valida(fuente_cuaderno)
+            if u2 != usuario:
+                raise ValueError("el cuaderno fuente debe ser de la misma cuenta")
         d = tempfile.mkdtemp()
         shutil.copy(fuente, os.path.join(d, "sonda.py"))
-        texto = open(os.path.join(d, "sonda.py"), encoding="utf-8").read()
-        if '"__DATOS_CIFRADOS__"' in texto:
-            # Examen cifrado (AES-256-GCM): se descifra aquí con el secreto CLAVE_EXAMENES y solo vive en el cuaderno
-            # PRIVADO que se sube; nunca se imprime ni se guarda en el repositorio.
-            clave = os.environ.get("CLAVE_EXAMENES", "")
-            enc = os.path.join(os.path.dirname(fuente), "datos", nombre + ".enc")
-            if not clave or not os.path.isfile(enc):
-                raise ValueError("falta CLAVE_EXAMENES o el archivo cifrado de la sonda")
-            import base64
-            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-            c = json.load(open(enc, encoding="utf-8"))
-            claro = AESGCM(base64.b64decode(clave)).decrypt(base64.b64decode(c["iv"]), base64.b64decode(c["cifrado"]), None).decode()
-            open(os.path.join(d, "sonda.py"), "w", encoding="utf-8").write(texto.replace('"__DATOS_CIFRADOS__"', claro, 1))
         meta = {"id": ref, "title": slug, "code_file": "sonda.py", "language": "python", "kernel_type": "script",
                 "is_private": True, "enable_gpu": nombre.endswith("_gpu"), "enable_tpu": False, "enable_internet": True,
-                "dataset_sources": [f"{usuario}/audios-prueba"], "competition_sources": [], "kernel_sources": []}
+                "dataset_sources": [f"{usuario}/audios-prueba"], "competition_sources": [],
+                "kernel_sources": [fuente_cuaderno] if fuente_cuaderno else []}
         json.dump(meta, open(os.path.join(d, "kernel-metadata.json"), "w"))
         sube = subprocess.run(["kaggle", "kernels", "push", "-p", d], capture_output=True, text=True, timeout=300)
         linea = next((l for l in (sube.stdout or "").splitlines() if "version" in l.lower()), "")
@@ -563,6 +557,20 @@ class Puente:
         cat = "403" if "403" in err else ("no encontrado" if "not found" in err.lower() else ("" if sube.returncode == 0 else "otro"))
         return {"ok": sube.returncode == 0, "version_nueva": int(m.group(1)) if m else None, "codigo": sube.returncode, "falla": cat,
                 "sha256_sonda": hashlib.sha256(open(fuente, "rb").read()).hexdigest(), "gpu": nombre.endswith("_gpu")}
+
+    def llave_publica(self, ref):
+        """Devuelve la llave PÚBLICA (llave_publica.pem) de la salida de un cuaderno; nada más."""
+        ref_valida(ref)
+        out = tempfile.mkdtemp()
+        self.api.kernels_output(ref, out, file_pattern=r"llave_publica\.pem$", force=True, quiet=True)
+        ruta = next((os.path.join(r, n) for r, _, ns in os.walk(out) for n in ns if n == "llave_publica.pem"), None)
+        if not ruta or os.path.getsize(ruta) > 2000:
+            raise ValueError("no hay llave publica")
+        t = open(ruta, encoding="ascii").read()
+        if not re.fullmatch(r"-----BEGIN PUBLIC KEY-----\n[A-Za-z0-9+/=\n]+-----END PUBLIC KEY-----\n?", t):
+            raise ValueError("no es una llave publica")
+        import hashlib
+        return {"pem": t, "sha256": hashlib.sha256(t.encode()).hexdigest()}
 
     def sobre(self, ref, parte):
         """Entrega por partes el sobre.json CIFRADO de la salida (solo base64 de un cifrado; sin llave no se lee)."""
@@ -667,9 +675,11 @@ def main():
             elif op == "auditable":
                 res = p.auditable(ref)
             elif op == "lanzar_sonda":
-                res = p.lanzar_sonda(ref, va)
+                res = p.lanzar_sonda(ref, va, vb)
             elif op == "marcas":
                 res = p.marcas(ref)
+            elif op == "llave_publica":
+                res = p.llave_publica(ref)
             elif op == "sobre":
                 res = p.sobre(ref, va)
             elif op in ("relanzar", "lanzar"):
