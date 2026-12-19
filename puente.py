@@ -556,7 +556,8 @@ class Puente:
         lineas = crudo.splitlines()
         fija = re.compile(r"@@ (?:ARCHIVOS|AUDIOS_DE_LOS_CONJUNTOS|SALTADOS|DUPLICADO|VACIO|SIN_PALABRAS|SHA|VEREDICTO|FIN)\b[A-Za-z0-9_ .:+<>=/%\-]{0,120}")
         sonda = [l.strip()[:160] for l in lineas if fija.fullmatch(l.strip())]
-        marcos = [l.strip()[:200] for l in lineas if re.fullmatch(r'\s*File "[^"]{1,150}", line \d{1,5}, in [A-Za-z0-9_<>]{1,40}', l)]
+        marcos = [f"{m.group(1)}:{m.group(2)} {m.group(3)}" for l in lineas
+                  if (m := re.fullmatch(r'\s*File "[^"]{0,150}?([A-Za-z0-9_.\-]{1,40})", line (\d{1,5}), in ([A-Za-z0-9_<>]{1,40})', l))]
         finales = [l.strip()[:160] for l in lineas if re.fullmatch(r"[A-Z][A-Za-z]*(?:Error|Exception): [A-Za-z0-9_ .:()'<>=/,\-\[\]]{1,140}", l.strip())]
         excepciones = re.findall(r"\b([A-Z][A-Za-z]+(?:Error|Exception|Exit|Interrupt)|MemoryError|Killed|OOM)\b", crudo[-6000:])
         return {"ok": True, "lineas_log": len(lineas), "caracteres": len(crudo), "lineas_sonda": sonda[-40:],
@@ -571,6 +572,8 @@ class Puente:
         simples). Si algún valor parece texto libre (una transcripción, un nombre de archivo de audio), no sale
         ningún valor: solo las rutas de las claves que lo impidieron."""
         ref_valida(ref)
+        if not ref.split("/")[1].startswith("dromeon-"):
+            raise ValueError("solo cuadernos dromeon")
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}_resultado\.json", archivo or ""):
             raise ValueError("el archivo debe llamarse algo_resultado.json")
         out = tempfile.mkdtemp()
@@ -592,10 +595,12 @@ class Puente:
                     else:
                         revisar(v, ruta_clave + "." + k)
             elif isinstance(x, list):
+                if len(x) > 5000:
+                    bloqueos.append(ruta_clave + "[demasiados]")
                 for i, v in enumerate(x[:5000]):
                     revisar(v, f"{ruta_clave}[{i}]")
             elif isinstance(x, str):
-                if ruta_clave.endswith(".veredicto"):  # frase fija escrita por el código sellado de la sonda
+                if ruta_clave == "$.veredicto":  # frase fija escrita por el código sellado de la sonda
                     if len(x) > 120 or not re.fullmatch(r"[A-Za-z0-9 ().,;:+<>=/%\-]{1,120}", x):
                         bloqueos.append(ruta_clave)
                 elif len(x) > 40 or not simple.fullmatch(x):
@@ -697,9 +702,13 @@ def main():
             doc = {"operacion": op, "ref": ref, "ok": False, "error": type(e).__name__}
             if type(e) is ValueError and re.fullmatch(r"[a-záéíóúñ ]{1,80}", str(e)):
                 doc["detalle"] = str(e)  # solo nuestros mensajes fijos en minúsculas
-    texto = tapar(json.dumps(doc, ensure_ascii=False, indent=2, default=str))
+    grande = op == "resultado" and doc.get("ok")  # JSON completo y compacto: cortarlo lo rompería
+    texto = tapar(json.dumps(doc, ensure_ascii=False, indent=None if grande else 2,
+                             separators=(",", ":") if grande else None, default=str))
+    if grande and len(texto) > 400000:
+        texto = json.dumps({"operacion": op, "ref": ref, "ok": False, "error": "ResultadoDemasiadoGrande"})
     print("PUENTE_RESULTADO_INICIO")
-    print(texto[:30000])
+    print(texto if grande else texto[:30000])
     print("PUENTE_RESULTADO_FIN")
     return 0 if doc["ok"] else 1
 
