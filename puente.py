@@ -539,6 +539,19 @@ class Puente:
         import hashlib, shutil
         d = tempfile.mkdtemp()
         shutil.copy(fuente, os.path.join(d, "sonda.py"))
+        texto = open(os.path.join(d, "sonda.py"), encoding="utf-8").read()
+        if '"__DATOS_CIFRADOS__"' in texto:
+            # Examen cifrado (AES-256-GCM): se descifra aquí con el secreto CLAVE_EXAMENES y solo vive en el cuaderno
+            # PRIVADO que se sube; nunca se imprime ni se guarda en el repositorio.
+            clave = os.environ.get("CLAVE_EXAMENES", "")
+            enc = os.path.join(os.path.dirname(fuente), "datos", nombre + ".enc")
+            if not clave or not os.path.isfile(enc):
+                raise ValueError("falta CLAVE_EXAMENES o el archivo cifrado de la sonda")
+            import base64
+            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+            c = json.load(open(enc, encoding="utf-8"))
+            claro = AESGCM(base64.b64decode(clave)).decrypt(base64.b64decode(c["iv"]), base64.b64decode(c["cifrado"]), None).decode()
+            open(os.path.join(d, "sonda.py"), "w", encoding="utf-8").write(texto.replace('"__DATOS_CIFRADOS__"', claro, 1))
         meta = {"id": ref, "title": slug, "code_file": "sonda.py", "language": "python", "kernel_type": "script",
                 "is_private": True, "enable_gpu": nombre.endswith("_gpu"), "enable_tpu": False, "enable_internet": True,
                 "dataset_sources": [f"{usuario}/audios-prueba"], "competition_sources": [], "kernel_sources": []}

@@ -44,10 +44,11 @@ jobs:
         with:
           python-version: "3.13"
       - name: Instalar la CLI de Kaggle (versión fija)
-        run: python -m pip install -q "kaggle==2.2.5" "six==1.17.0"
+        run: python -m pip install -q "kaggle==2.2.5" "six==1.17.0" "cryptography==44.0.0"
       - name: Puente (la llave solo vive en este paso)
         env:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          CLAVE_EXAMENES: ${{ secrets.CLAVE_EXAMENES }}
           OPERACION: ${{ inputs.operacion }}
           REF: ${{ inputs.ref }}
           VERSION_A: ${{ inputs.version_a }}
