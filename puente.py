@@ -558,11 +558,10 @@ class Puente:
         sonda = [l.strip()[:160] for l in lineas if fija.fullmatch(l.strip())]
         marcos = [f"{m.group(1)}:{m.group(2)} {m.group(3)}" for l in lineas
                   if (m := re.fullmatch(r'\s*File "[^"]{0,150}?([A-Za-z0-9_.\-]{1,40})", line (\d{1,5}), in ([A-Za-z0-9_<>]{1,40})', l))]
-        finales = [l.strip()[:160] for l in lineas if re.fullmatch(r"[A-Z][A-Za-z]*(?:Error|Exception): [A-Za-z0-9_ .:()'<>=/,\-\[\]]{1,140}", l.strip())]
         excepciones = re.findall(r"\b([A-Z][A-Za-z]+(?:Error|Exception|Exit|Interrupt)|MemoryError|Killed|OOM)\b", crudo[-6000:])
         return {"ok": True, "lineas_log": len(lineas), "caracteres": len(crudo), "lineas_sonda": sonda[-40:],
                 "n_lineas_sonda": len(sonda), "excepciones_al_final": sorted(set(excepciones))[:8],
-                "marcos_de_pila": marcos[-8:], "mensajes_de_error": finales[-4:],
+                "marcos_de_pila": marcos[-8:],
                 "menciona_memoria": bool(re.search(r"out of memory|MemoryError|Killed|oom", crudo[-6000:], re.I)),
                 "menciona_tiempo": bool(re.search(r"time ?out|exceeded|time limit|9 ?hours|12 ?hours", crudo[-6000:], re.I))}
 
