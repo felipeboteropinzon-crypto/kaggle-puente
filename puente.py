@@ -507,6 +507,43 @@ class Puente:
                 pass  # un texto que no es JSON (p. ej. un mensaje de error) no sale
         return {"http": r.status_code, "error": bool(d.get("isError")), "resultado": partes}
 
+    def resultado(self, ref, archivo):
+        """Devuelve el JSON de salida COMPLETO solo si es inocuo para un registro público (19 dic 2026):
+        todo texto debe ser corto y sin frases (<= 40 caracteres, <= 4 palabras, solo letras, cifras y signos
+        simples). Si algún valor parece texto libre (una transcripción, un nombre de archivo de audio), no sale
+        ningún valor: solo las rutas de las claves que lo impidieron."""
+        ref_valida(ref)
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}_resultado\.json", archivo or ""):
+            raise ValueError("el archivo debe llamarse algo_resultado.json")
+        out = tempfile.mkdtemp()
+        self.api.kernels_output(ref, out, file_pattern=re.escape(archivo), force=True, quiet=True)
+        ruta = next((os.path.join(r, n) for r, _, ns in os.walk(out) for n in ns if n == archivo), None)
+        if not ruta:
+            return {"ok": False, "motivo": "la corrida no dejó ese archivo"}
+        if os.path.getsize(ruta) > MAX_JSON_MB * 1024 * 1024:
+            return {"ok": False, "motivo": "archivo demasiado grande"}
+        datos = json.load(open(ruta, encoding="utf-8"))
+        bloqueos = []
+        simple = re.compile(r"[A-Za-z0-9_.:+<>=/%\-]+(?: [A-Za-z0-9_.:+<>=/%\-]+){0,3}")
+
+        def revisar(x, ruta_clave):
+            if isinstance(x, dict):
+                for k, v in x.items():
+                    if not (isinstance(k, str) and re.fullmatch(r"[A-Za-z0-9_\-]{1,40}", k)):
+                        bloqueos.append(ruta_clave + ".<clave libre>")
+                    else:
+                        revisar(v, ruta_clave + "." + k)
+            elif isinstance(x, list):
+                for i, v in enumerate(x[:5000]):
+                    revisar(v, f"{ruta_clave}[{i}]")
+            elif isinstance(x, str):
+                if len(x) > 40 or not simple.fullmatch(x):
+                    bloqueos.append(ruta_clave)
+        revisar(datos, "$")
+        if bloqueos:
+            return {"ok": False, "motivo": "hay texto que podría ser libre; no se imprime", "claves": bloqueos[:30]}
+        return {"ok": True, "archivo": archivo, "json": datos}
+
     def relanzar(self, ref):
         ref_valida(ref)
         d = tempfile.mkdtemp()
@@ -586,6 +623,8 @@ def main():
                 res = p.auditable(ref)
             elif op in ("relanzar", "lanzar"):
                 res = p.relanzar(ref)
+            elif op == "resultado":
+                res = p.resultado(ref, va)
             else:
                 raise ValueError("operación desconocida")
             doc = {"operacion": op, "ref": ref, "ok": True, "resultado": res}
