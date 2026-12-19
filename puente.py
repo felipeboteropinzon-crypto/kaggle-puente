@@ -538,6 +538,25 @@ class Puente:
         return {"ok": sube.returncode == 0, "version_nueva": int(m.group(1)) if m else None,
                 "codigo": sube.returncode, "sha256_12": huella[:12]}
 
+    def diagnostico(self, ref):
+        """Qué pasó en la última corrida, sin exponer texto libre (19 dic 2026): solo las líneas @@ de la sonda
+        con vocabulario fijo y cifras, y el nombre de la excepción final (nunca su mensaje ni rutas)."""
+        ref_valida(ref)
+        out = tempfile.mkdtemp()
+        self.api.kernels_output(ref, out, force=True, quiet=True)
+        logs = [os.path.join(r, n) for r, _, ns in os.walk(out) for n in ns if n.endswith(".log")]
+        if not logs:
+            return {"ok": False, "motivo": "no hay log descargable"}
+        crudo = open(logs[0], encoding="utf-8", errors="replace").read()
+        lineas = crudo.splitlines()
+        fija = re.compile(r"@@ (?:ARCHIVOS|AUDIOS_DE_LOS_CONJUNTOS|SALTADOS|DUPLICADO|VACIO|SIN_PALABRAS|SHA|VEREDICTO|FIN)\b[A-Za-z0-9_ .:+<>=/%\-]{0,120}")
+        sonda = [l.strip()[:160] for l in lineas if fija.fullmatch(l.strip())]
+        excepciones = re.findall(r"\b([A-Z][A-Za-z]+(?:Error|Exception|Exit|Interrupt)|MemoryError|Killed|OOM)\b", crudo[-6000:])
+        return {"ok": True, "lineas_log": len(lineas), "caracteres": len(crudo), "lineas_sonda": sonda[-40:],
+                "n_lineas_sonda": len(sonda), "excepciones_al_final": sorted(set(excepciones))[:8],
+                "menciona_memoria": bool(re.search(r"out of memory|MemoryError|Killed|oom", crudo[-6000:], re.I)),
+                "menciona_tiempo": bool(re.search(r"time ?out|exceeded|time limit|9 ?hours|12 ?hours", crudo[-6000:], re.I))}
+
     def resultado(self, ref, archivo):
         """Devuelve el JSON de salida COMPLETO solo si es inocuo para un registro público (19 dic 2026):
         todo texto debe ser corto y sin frases (<= 40 caracteres, <= 4 palabras, solo letras, cifras y signos
@@ -657,6 +676,8 @@ def main():
                 res = p.auditable(ref)
             elif op in ("relanzar", "lanzar"):
                 res = p.relanzar(ref)
+            elif op == "diagnostico":
+                res = p.diagnostico(ref)
             elif op == "empujar":
                 res = p.empujar(ref, va, vb)
             elif op == "resultado":
