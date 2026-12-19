@@ -507,6 +507,108 @@ class Puente:
                 pass  # un texto que no es JSON (p. ej. un mensaje de error) no sale
         return {"http": r.status_code, "error": bool(d.get("isError")), "resultado": partes}
 
+    def empujar(self, ref, carpeta, sha_esperado):
+        """Sube un cuaderno NUEVO de CPU desde cuadernos/<carpeta>/ de este repositorio (19 dic 2026, orden de Pablo).
+        Solo sube si el archivo de código tiene el sha256 esperado (el del examen sellado): lo que corre es
+        exactamente lo sellado. Nunca GPU."""
+        import hashlib
+        ref_valida(ref)
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", carpeta or ""):
+            raise ValueError("carpeta inválida")
+        if not re.fullmatch(r"[0-9a-f]{12,64}", sha_esperado or ""):
+            raise ValueError("falta el sha256 esperado del código")
+        base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cuadernos", carpeta)
+        meta_ruta = os.path.join(base, "kernel-metadata.json")
+        if not os.path.isfile(meta_ruta):
+            raise ValueError("no existe esa carpeta de cuaderno")
+        meta = json.load(open(meta_ruta, encoding="utf-8"))
+        if meta.get("id") != ref:
+            raise ValueError("el id del metadato no es el ref pedido")
+        if str(meta.get("enable_gpu", "false")).lower() == "true" or str(meta.get("enable_tpu", "false")).lower() == "true":
+            raise ValueError("este operador solo sube cuadernos de CPU")
+        codigo = os.path.join(base, os.path.basename(str(meta.get("code_file", ""))))
+        if not os.path.isfile(codigo):
+            raise ValueError("falta el archivo de código")
+        huella = hashlib.sha256(open(codigo, "rb").read()).hexdigest()
+        if not huella.startswith(sha_esperado):
+            return {"ok": False, "motivo": "el código no coincide con el sha256 esperado", "sha256_12": huella[:12]}
+        sube = subprocess.run(["kaggle", "kernels", "push", "-p", base], capture_output=True, text=True, timeout=300)
+        linea = next((l for l in (sube.stdout or "").splitlines() if "version" in l.lower()), "")
+        m = re.search(r"version\s+(\d+)", linea, re.I)
+        return {"ok": sube.returncode == 0, "version_nueva": int(m.group(1)) if m else None,
+                "codigo": sube.returncode, "sha256_12": huella[:12]}
+
+    def diagnostico(self, ref):
+        """Qué pasó en la última corrida, sin exponer texto libre (19 dic 2026): solo las líneas @@ de la sonda
+        con vocabulario fijo y cifras, y el nombre de la excepción final (nunca su mensaje ni rutas)."""
+        ref_valida(ref)
+        out = tempfile.mkdtemp()
+        self.api.kernels_output(ref, out, force=True, quiet=True)
+        logs = [os.path.join(r, n) for r, _, ns in os.walk(out) for n in ns if n.endswith(".log")]
+        if not logs:
+            return {"ok": False, "motivo": "no hay log descargable"}
+        crudo = open(logs[0], encoding="utf-8", errors="replace").read()
+        try:  # Kaggle guarda el log como lista JSON de trozos {"stream_name", "time", "data"}
+            trozos = json.loads(crudo)
+            crudo = "".join(t.get("data", "") for t in trozos if isinstance(t, dict))
+        except ValueError:
+            pass
+        lineas = crudo.splitlines()
+        fija = re.compile(r"@@ (?:ARCHIVOS|AUDIOS_DE_LOS_CONJUNTOS|SALTADOS|DUPLICADO|VACIO|SIN_PALABRAS|SHA|VEREDICTO|FIN)\b[A-Za-z0-9_ .:+<>=/%\-]{0,120}")
+        sonda = [l.strip()[:160] for l in lineas if fija.fullmatch(l.strip())]
+        marcos = [f"{m.group(1)}:{m.group(2)} {m.group(3)}" for l in lineas
+                  if (m := re.fullmatch(r'\s*File "[^"]{0,150}?([A-Za-z0-9_.\-]{1,40})", line (\d{1,5}), in ([A-Za-z0-9_<>]{1,40})', l))]
+        excepciones = re.findall(r"\b([A-Z][A-Za-z]+(?:Error|Exception|Exit|Interrupt)|MemoryError|Killed|OOM)\b", crudo[-6000:])
+        return {"ok": True, "lineas_log": len(lineas), "caracteres": len(crudo), "lineas_sonda": sonda[-40:],
+                "n_lineas_sonda": len(sonda), "excepciones_al_final": sorted(set(excepciones))[:8],
+                "marcos_de_pila": marcos[-8:],
+                "menciona_memoria": bool(re.search(r"out of memory|MemoryError|Killed|oom", crudo[-6000:], re.I)),
+                "menciona_tiempo": bool(re.search(r"time ?out|exceeded|time limit|9 ?hours|12 ?hours", crudo[-6000:], re.I))}
+
+    def resultado(self, ref, archivo):
+        """Devuelve el JSON de salida COMPLETO solo si es inocuo para un registro público (19 dic 2026):
+        todo texto debe ser corto y sin frases (<= 40 caracteres, <= 4 palabras, solo letras, cifras y signos
+        simples). Si algún valor parece texto libre (una transcripción, un nombre de archivo de audio), no sale
+        ningún valor: solo las rutas de las claves que lo impidieron."""
+        ref_valida(ref)
+        if not ref.split("/")[1].startswith("dromeon-"):
+            raise ValueError("solo cuadernos dromeon")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}_resultado\.json", archivo or ""):
+            raise ValueError("el archivo debe llamarse algo_resultado.json")
+        out = tempfile.mkdtemp()
+        self.api.kernels_output(ref, out, file_pattern=re.escape(archivo), force=True, quiet=True)
+        ruta = next((os.path.join(r, n) for r, _, ns in os.walk(out) for n in ns if n == archivo), None)
+        if not ruta:
+            return {"ok": False, "motivo": "la corrida no dejó ese archivo"}
+        if os.path.getsize(ruta) > MAX_JSON_MB * 1024 * 1024:
+            return {"ok": False, "motivo": "archivo demasiado grande"}
+        datos = json.load(open(ruta, encoding="utf-8"))
+        bloqueos = []
+        simple = re.compile(r"[A-Za-z0-9_.:+<>=/%\-]+(?: [A-Za-z0-9_.:+<>=/%\-]+){0,3}")
+
+        def revisar(x, ruta_clave):
+            if isinstance(x, dict):
+                for k, v in x.items():
+                    if not (isinstance(k, str) and re.fullmatch(r"[A-Za-z0-9_\-]{1,40}", k)):
+                        bloqueos.append(ruta_clave + ".<clave libre>")
+                    else:
+                        revisar(v, ruta_clave + "." + k)
+            elif isinstance(x, list):
+                if len(x) > 5000:
+                    bloqueos.append(ruta_clave + "[demasiados]")
+                for i, v in enumerate(x[:5000]):
+                    revisar(v, f"{ruta_clave}[{i}]")
+            elif isinstance(x, str):
+                if ruta_clave == "$.veredicto":  # frase fija escrita por el código sellado de la sonda
+                    if len(x) > 120 or not re.fullmatch(r"[A-Za-z0-9 ().,;:+<>=/%\-]{1,120}", x):
+                        bloqueos.append(ruta_clave)
+                elif len(x) > 40 or not simple.fullmatch(x):
+                    bloqueos.append(ruta_clave)
+        revisar(datos, "$")
+        if bloqueos:
+            return {"ok": False, "motivo": "hay texto que podría ser libre; no se imprime", "claves": bloqueos[:30]}
+        return {"ok": True, "archivo": archivo, "json": datos}
+
     def relanzar(self, ref):
         ref_valida(ref)
         d = tempfile.mkdtemp()
@@ -586,6 +688,12 @@ def main():
                 res = p.auditable(ref)
             elif op in ("relanzar", "lanzar"):
                 res = p.relanzar(ref)
+            elif op == "diagnostico":
+                res = p.diagnostico(ref)
+            elif op == "empujar":
+                res = p.empujar(ref, va, vb)
+            elif op == "resultado":
+                res = p.resultado(ref, va)
             else:
                 raise ValueError("operación desconocida")
             doc = {"operacion": op, "ref": ref, "ok": True, "resultado": res}
@@ -593,9 +701,13 @@ def main():
             doc = {"operacion": op, "ref": ref, "ok": False, "error": type(e).__name__}
             if type(e) is ValueError and re.fullmatch(r"[a-záéíóúñ ]{1,80}", str(e)):
                 doc["detalle"] = str(e)  # solo nuestros mensajes fijos en minúsculas
-    texto = tapar(json.dumps(doc, ensure_ascii=False, indent=2, default=str))
+    grande = op == "resultado" and doc.get("ok")  # JSON completo y compacto: cortarlo lo rompería
+    texto = tapar(json.dumps(doc, ensure_ascii=False, indent=None if grande else 2,
+                             separators=(",", ":") if grande else None, default=str))
+    if grande and len(texto) > 400000:
+        texto = json.dumps({"operacion": op, "ref": ref, "ok": False, "error": "ResultadoDemasiadoGrande"})
     print("PUENTE_RESULTADO_INICIO")
-    print(texto[:30000])
+    print(texto if grande else texto[:30000])
     print("PUENTE_RESULTADO_FIN")
     return 0 if doc["ok"] else 1
 

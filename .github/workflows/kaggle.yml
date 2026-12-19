@@ -9,17 +9,17 @@ on:
         description: "Qué hacer"
         required: true
         type: choice
-        options: [cuadernos, cuota, estado, meta, versiones, salidas, cifras, relanzar, cancelar, sesion, agregar_metricas, huella, cola, metricas, lanzar, auditable, mcp_prueba, mcp_descubrir, mcp]
+        options: [cuadernos, cuota, estado, meta, versiones, salidas, cifras, relanzar, cancelar, sesion, agregar_metricas, huella, cola, metricas, lanzar, auditable, mcp_prueba, mcp_descubrir, mcp, resultado, empujar, diagnostico]
       ref:
         description: "Cuaderno: usuario/slug (no hace falta para cuadernos ni cuota)"
         required: false
         default: ""
       version_a:
-        description: "Versión (estado, sesion), primera versión (versiones) o lista 28,30 (cancelar)"
+        description: "Versión (estado, sesion), primera versión (versiones), lista 28,30 (cancelar), carpeta de cuadernos/ (empujar) o archivo algo_resultado.json (resultado)"
         required: false
         default: ""
       version_b:
-        description: "Última versión (versiones)"
+        description: "Última versión (versiones) o sha256 esperado del código (empujar)"
         required: false
         default: ""
 
