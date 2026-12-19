@@ -9,7 +9,7 @@ on:
         description: "Qué hacer"
         required: true
         type: choice
-        options: [cuadernos, cuota, estado, meta, versiones, salidas, cifras, relanzar, cancelar, sesion, agregar_metricas, huella, cola, metricas, lanzar, auditable, mcp_prueba, mcp_descubrir, mcp, lanzar_sonda, sobre, marcas]
+        options: [cuadernos, cuota, estado, meta, versiones, salidas, cifras, relanzar, cancelar, sesion, agregar_metricas, huella, cola, metricas, lanzar, auditable, mcp_prueba, mcp_descubrir, mcp, lanzar_sonda, sobre, marcas, pedir_subida, crear_conjunto, archivos_conjunto]
       ref:
         description: "Cuaderno: usuario/slug (no hace falta para cuadernos ni cuota)"
         required: false
@@ -20,6 +20,10 @@ on:
         default: ""
       version_b:
         description: "Última versión (versiones)"
+        required: false
+        default: ""
+      carga:
+        description: "Tokens de subida (crear_conjunto). Se lee del evento, no se imprime."
         required: false
         default: ""
 
@@ -44,7 +48,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Instalar la CLI de Kaggle (versión fija)
-        run: python -m pip install -q "kaggle==2.2.5" "six==1.17.0"
+        run: python -m pip install -q "kaggle==2.2.5" "six==1.17.0" "cryptography==44.0.3"
       - name: Puente (la llave solo vive en este paso)
         env:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}

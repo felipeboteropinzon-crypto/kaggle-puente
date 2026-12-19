@@ -18,6 +18,9 @@ Operaciones:
   agregar_metricas REF   arreglo puntual de la sonda ASR v3: guarda su JSON como archivo y la corre
   lanzar_sonda REF NOMBRE sube sondas/NOMBRE.py como cuaderno privado (GPU solo si NOMBRE termina en _gpu)
   sobre REF PARTE        parte del sobre.json CIFRADO de la salida (sin la llave privada no se lee)
+  pedir_subida "a:12;b:34" LLAVE  permisos de subida a Kaggle, CIFRADOS con la llave pública (DER en base64)
+  crear_conjunto REF TITULO      conjunto PRIVADO con los tokens de la entrada `carga` (no se imprimen)
+  archivos_conjunto REF          nombres y tamaños de los archivos de un conjunto
   relanzar REF           baja el cuaderno tal cual y lo vuelve a subir: corre una versión nueva
                          con el mismo código, datos y acelerador (gasta cuota de GPU de Kaggle)
 """
@@ -52,6 +55,14 @@ def ref_valida(ref):
     if not REF_OK.match(ref or ""):
         raise ValueError("ref inválida: debe ser usuario/cuaderno")
     return ref.split("/")
+
+
+def leer_carga():
+    """Entrada `carga` leída del archivo del evento (no del entorno: lo del entorno sale en el registro)."""
+    ruta = os.environ.get("GITHUB_EVENT_PATH", "")
+    if not ruta or not os.path.isfile(ruta):
+        return ""
+    return str((json.load(open(ruta, encoding="utf-8")).get("inputs") or {}).get("carga", "") or "")
 
 
 def etiqueta(v):
@@ -541,7 +552,7 @@ class Puente:
         shutil.copy(fuente, os.path.join(d, "sonda.py"))
         meta = {"id": ref, "title": slug, "code_file": "sonda.py", "language": "python", "kernel_type": "script",
                 "is_private": True, "enable_gpu": nombre.endswith("_gpu"), "enable_tpu": False, "enable_internet": True,
-                "dataset_sources": [f"{usuario}/audios-prueba"] + ([f"{usuario}/audios-jadeo-1-dic"] if "_mas_audio" in nombre else []), "competition_sources": [], "kernel_sources": []}
+                "dataset_sources": [f"{usuario}/audios-prueba"] + ([f"{usuario}/audios-jadeo-1-dic"] if "_mas_audio" in nombre else []) + ([f"{usuario}/audios-19dic"] if "19dic" in nombre else []), "competition_sources": [], "kernel_sources": []}
         json.dump(meta, open(os.path.join(d, "kernel-metadata.json"), "w"))
         sube = subprocess.run(["kaggle", "kernels", "push", "-p", d], capture_output=True, text=True, timeout=300)
         linea = next((l for l in (sube.stdout or "").splitlines() if "version" in l.lower()), "")
@@ -567,6 +578,90 @@ class Puente:
         TAM = 24000
         import hashlib
         return {"partes": -(-len(texto) // TAM), "parte": parte, "sha256_texto": hashlib.sha256(texto.encode()).hexdigest(), "texto": texto[parte * TAM:(parte + 1) * TAM]}
+
+
+    # ---- Subida privada de datos (19 dic 2026) ----
+    # Los datos NUNCA pasan por GitHub. El puente pide a Kaggle un permiso de subida por archivo
+    # (start_blob_upload, el mismo paso que usa `kaggle datasets create`) y lo entrega CIFRADO con la
+    # llave pública que manda quien sube (RSA-OAEP-SHA256 + AES-256-GCM). Quien tiene la llave privada
+    # sube cada archivo directo al almacén de Kaggle y luego `crear_conjunto` arma el conjunto PRIVADO.
+
+    def pedir_subida(self, lista, llave_b64):
+        import base64, hashlib, time, zlib
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import padding, rsa
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        from kagglesdk.blobs.types.blob_api_service import ApiBlobType, ApiStartBlobUploadRequest
+        archivos = []
+        for item in (lista or "").split(";"):
+            if not item.strip():
+                continue
+            m = re.fullmatch(r"([A-Za-z0-9._-]{1,80}):(\d{1,9})", item.strip())
+            if not m or int(m.group(2)) > 50 * 1024 * 1024 or m.group(1).startswith("."):
+                raise ValueError("lista de archivos invalida")
+            archivos.append((m.group(1), int(m.group(2))))
+        if not 1 <= len(archivos) <= 30 or len({a for a, _ in archivos}) != len(archivos):
+            raise ValueError("lista de archivos invalida")
+        try:
+            pub = serialization.load_der_public_key(base64.b64decode(llave_b64 or "", validate=True))
+        except Exception:
+            raise ValueError("llave publica invalida")
+        if not isinstance(pub, rsa.RSAPublicKey) or pub.key_size < 3072:
+            raise ValueError("llave publica invalida")
+        permisos = []
+        for nombre, tam in archivos:
+            req = ApiStartBlobUploadRequest()
+            req.type = ApiBlobType.DATASET
+            req.name = nombre
+            req.content_length = tam
+            req.content_type = "audio/mp4" if nombre.endswith(".m4a") else "application/octet-stream"
+            req.last_modified_epoch_seconds = int(time.time())
+            r = self.k.blobs.blob_api_client.start_blob_upload(req)
+            permisos.append({"nombre": nombre, "tam": tam, "token": r.token, "url": r.create_url})
+        claro = zlib.compress(json.dumps(permisos).encode(), 9)
+        clave, iv = AESGCM.generate_key(bit_length=256), os.urandom(12)
+        cif = AESGCM(clave).encrypt(iv, claro, None)
+        envuelta = pub.encrypt(clave, padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
+        b = lambda x: base64.b64encode(x).decode()
+        texto = {"clave": b(envuelta), "iv": b(iv), "cifrado": b(cif)}
+        if len(texto["cifrado"]) > 26000:
+            raise ValueError("demasiados archivos para una corrida")
+        return {"archivos": len(permisos), "sha256_llave_publica": hashlib.sha256(base64.b64decode(llave_b64)).hexdigest(),
+                "permisos_cifrados": texto}
+
+    def crear_conjunto(self, ref, titulo):
+        """Crea el conjunto PRIVADO ref con los archivos ya subidos. Los tokens llegan en la entrada `carga`
+        (se leen del evento, no del entorno, para que no salgan en el registro público)."""
+        from kagglesdk.datasets.types.dataset_api_service import ApiCreateDatasetRequest, ApiDatasetNewFile
+        usuario, slug = ref_valida(ref)
+        if not re.fullmatch(r"[a-z0-9-]{6,50}", slug):
+            raise ValueError("slug invalido")
+        titulo = (titulo or slug).strip()
+        if not re.fullmatch(r"[A-Za-z0-9 ._-]{6,50}", titulo):
+            raise ValueError("titulo invalido")
+        tokens = [t for t in leer_carga().split(",") if t.strip()]
+        if not 1 <= len(tokens) <= 30 or not all(re.fullmatch(r"[A-Za-z0-9._~:/+=-]{8,600}", t.strip()) for t in tokens):
+            raise ValueError("carga de tokens invalida")
+        req = ApiCreateDatasetRequest()
+        req.owner_slug, req.slug, req.title = usuario, slug, titulo
+        req.license_name = "unknown"
+        req.is_private = True
+        req.files = []
+        for t in tokens:
+            f = ApiDatasetNewFile()
+            f.token = t.strip()
+            req.files.append(f)
+        r = self.k.datasets.dataset_api_client.create_dataset(req)
+        error = getattr(r, "error", "") or ""
+        return {"creado": not error, "privado": True, "archivos": len(tokens),
+                "error": "ya existe" if "already in use" in error else ("otro" if error else None)}
+
+    def archivos_conjunto(self, ref):
+        """Nombres y tamaños de los archivos de un conjunto propio (para verificar una subida)."""
+        ref_valida(ref)
+        r = self.api.dataset_list_files(ref)
+        filas = [{"nombre": f.name, "bytes": int(getattr(f, "total_bytes", 0) or 0)} for f in (getattr(r, "files", None) or [])]
+        return {"archivos": len(filas), "lista": filas[:60], "estado": str(self.api.dataset_status(ref))}
 
 
     def marcas(self, ref):
@@ -659,6 +754,12 @@ def main():
                 res = p.marcas(ref)
             elif op == "sobre":
                 res = p.sobre(ref, va)
+            elif op == "pedir_subida":
+                res = p.pedir_subida(va, vb)
+            elif op == "crear_conjunto":
+                res = p.crear_conjunto(ref, va)
+            elif op == "archivos_conjunto":
+                res = p.archivos_conjunto(ref)
             elif op in ("relanzar", "lanzar"):
                 res = p.relanzar(ref)
             else:
