@@ -569,6 +569,29 @@ class Puente:
         return {"partes": -(-len(texto) // TAM), "parte": parte, "sha256_texto": hashlib.sha256(texto.encode()).hexdigest(), "texto": texto[parte * TAM:(parte + 1) * TAM]}
 
 
+    def marcas(self, ref):
+        """Diagnostico seguro: solo las lineas '@@' de nuestras sondas (conteos, tiempos, perdidas) y el NOMBRE de la
+        excepcion final; nunca el resto del registro."""
+        ref_valida(ref)
+        out = tempfile.mkdtemp()
+        self.api.kernels_output(ref, out, force=True, quiet=True)
+        textos = []
+        for r, _, ns in os.walk(out):
+            for n in ns:
+                if n.endswith(".log"):
+                    try:
+                        for e in json.load(open(os.path.join(r, n), encoding="utf-8")):
+                            textos.extend(str(e.get("data", "")).splitlines())
+                    except Exception:
+                        pass
+        etiquetas = ("PIP|ARCHIVOS|ENTRENAMIENTO|TROZOS_ENTRENAMIENTO|MAESTRO|BASE|DESCARTADAS_LARGAS|SEMILLA|SOBRE|FIN|"
+                     "CARGADO|CORRIDA|AA_IGUALES|DURACION_MAX_S")
+        ok = re.compile(r"@@ (" + etiquetas + r")( [A-Za-z0-9_.:\-\[\], /()]{0,200})?")
+        marcas = [l.strip() for l in textos if ok.fullmatch(l.strip())][:80]
+        excep = [m.group(1) for l in textos if (m := re.match(r"^\s*([A-Za-z_][A-Za-z0-9_.]{0,60}(Error|Exception|Exit|Interrupt))\b", l))]
+        return {"marcas": marcas, "excepcion": excep[-1] if excep else None, "lineas_registro": len(textos)}
+
+
 def _numeros(x, prefijo, acc):
     if len(acc) >= MAX_CIFRAS * 2:
         return
@@ -632,6 +655,8 @@ def main():
                 res = p.auditable(ref)
             elif op == "lanzar_sonda":
                 res = p.lanzar_sonda(ref, va)
+            elif op == "marcas":
+                res = p.marcas(ref)
             elif op == "sobre":
                 res = p.sobre(ref, va)
             elif op in ("relanzar", "lanzar"):
