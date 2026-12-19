@@ -16,6 +16,8 @@ Operaciones:
   cancelar REF "28,30"   cancela esas versiones si están en QUEUED o RUNNING y relee el estado
   sesion REF V           id de sesión (scriptVersionId) de la versión V
   agregar_metricas REF   arreglo puntual de la sonda ASR v3: guarda su JSON como archivo y la corre
+  lanzar_sonda REF NOMBRE sube sondas/NOMBRE.py como cuaderno privado en CPU (sin GPU)
+  sobre REF PARTE        parte del sobre.json CIFRADO de la salida (sin la llave privada no se lee)
   relanzar REF           baja el cuaderno tal cual y lo vuelve a subir: corre una versión nueva
                          con el mismo código, datos y acelerador (gasta cuota de GPU de Kaggle)
 """
@@ -523,6 +525,50 @@ class Puente:
 
 
 
+    def lanzar_sonda(self, ref, nombre):
+        """Sube como cuaderno PRIVADO nuevo (o versión nueva) la sonda sondas/NOMBRE.py de este repo, en CPU, con
+        internet y el conjunto privado audios-prueba. La sonda es pública: no trae datos privados."""
+        usuario, slug = ref_valida(ref)
+        if not re.fullmatch(r"[a-z0-9-]{3,50}", slug):
+            raise ValueError("slug invalido")
+        if not re.fullmatch(r"[a-z0-9_]{1,40}", nombre or ""):
+            raise ValueError("nombre de sonda invalido")
+        fuente = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sondas", nombre + ".py")
+        if not os.path.isfile(fuente):
+            raise ValueError("no existe esa sonda")
+        import hashlib, shutil
+        d = tempfile.mkdtemp()
+        shutil.copy(fuente, os.path.join(d, "sonda.py"))
+        meta = {"id": ref, "title": slug, "code_file": "sonda.py", "language": "python", "kernel_type": "script",
+                "is_private": True, "enable_gpu": False, "enable_tpu": False, "enable_internet": True,
+                "dataset_sources": [f"{usuario}/audios-prueba"], "competition_sources": [], "kernel_sources": []}
+        json.dump(meta, open(os.path.join(d, "kernel-metadata.json"), "w"))
+        sube = subprocess.run(["kaggle", "kernels", "push", "-p", d], capture_output=True, text=True, timeout=300)
+        linea = next((l for l in (sube.stdout or "").splitlines() if "version" in l.lower()), "")
+        m = re.search(r"version\s+(\d+)", linea, re.I)
+        err = (sube.stderr or "") + (sube.stdout or "")
+        cat = "403" if "403" in err else ("no encontrado" if "not found" in err.lower() else ("" if sube.returncode == 0 else "otro"))
+        return {"ok": sube.returncode == 0, "version_nueva": int(m.group(1)) if m else None, "codigo": sube.returncode, "falla": cat,
+                "sha256_sonda": hashlib.sha256(open(fuente, "rb").read()).hexdigest(), "gpu": False}
+
+    def sobre(self, ref, parte):
+        """Entrega por partes el sobre.json CIFRADO de la salida (solo base64 de un cifrado; sin llave no se lee)."""
+        ref_valida(ref)
+        parte = int(etiqueta(parte or "0")[1:])
+        out = tempfile.mkdtemp()
+        self.api.kernels_output(ref, out, file_pattern=r"sobre\.json$", force=True, quiet=True)
+        ruta = next((os.path.join(r, n) for r, _, ns in os.walk(out) for n in ns if n == "sobre.json"), None)
+        if not ruta or os.path.getsize(ruta) > 2 * 1024 * 1024:
+            raise ValueError("no hay sobre")
+        s = json.load(open(ruta, encoding="utf-8"))
+        texto = json.dumps({k: s[k] for k in ("version", "sha256_llave_publica", "sha256_claro", "clave", "iv", "cifrado")})
+        if not re.fullmatch(r'[{}":, A-Za-z0-9_+/=]+', texto):
+            raise ValueError("sobre con caracteres no esperados")
+        TAM = 24000
+        import hashlib
+        return {"partes": -(-len(texto) // TAM), "parte": parte, "sha256_texto": hashlib.sha256(texto.encode()).hexdigest(), "texto": texto[parte * TAM:(parte + 1) * TAM]}
+
+
 def _numeros(x, prefijo, acc):
     if len(acc) >= MAX_CIFRAS * 2:
         return
@@ -584,6 +630,10 @@ def main():
                 res = p.mcp_prueba()
             elif op == "auditable":
                 res = p.auditable(ref)
+            elif op == "lanzar_sonda":
+                res = p.lanzar_sonda(ref, va)
+            elif op == "sobre":
+                res = p.sobre(ref, va)
             elif op in ("relanzar", "lanzar"):
                 res = p.relanzar(ref)
             else:
