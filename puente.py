@@ -585,7 +585,7 @@ class Puente:
                     except Exception:
                         pass
         etiquetas = ("PIP|ARCHIVOS|ENTRENAMIENTO|TROZOS_ENTRENAMIENTO|MAESTRO|BASE|DESCARTADAS_LARGAS|SEMILLA|SOBRE|FIN|"
-                     "CARGADO|CORRIDA|AA_IGUALES|DURACION_MAX_S|FILTRO")
+                     "CARGADO|CORRIDA|AA_IGUALES|DURACION_MAX_S|FILTRO|SENUELO_CLIPS")
         ok = re.compile(r"@@ (" + etiquetas + r")( [A-Za-z0-9_.:\-\[\], /()]{0,200})?")
         marcas = [l.strip() for l in textos if ok.fullmatch(l.strip())][:80]
         excep = [m.group(1) for l in textos if (m := re.match(r"^\s*([A-Za-z_][A-Za-z0-9_.]{0,60}(Error|Exception|Exit|Interrupt))\b", l))]
