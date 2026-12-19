@@ -587,6 +587,7 @@ class Puente:
     # sube cada archivo directo al almacén de Kaggle y luego `crear_conjunto` arma el conjunto PRIVADO.
 
     def pedir_subida(self, lista, llave_b64):
+        lista = lista or leer_carga()  # la lista va por `carga` para que los nombres no salgan en el registro
         import base64, hashlib, time, zlib
         from cryptography.hazmat.primitives import hashes, serialization
         from cryptography.hazmat.primitives.asymmetric import padding, rsa
@@ -653,16 +654,23 @@ class Puente:
             req.files.append(f)
         r = self.k.datasets.dataset_api_client.create_dataset(req)
         error = getattr(r, "error", "") or ""
-        return {"creado": not error, "privado": True, "archivos": len(tokens),
+        return {"creado": not error, "pedido_privado": True, "archivos": len(tokens),
                 "error": "ya existe" if "already in use" in error else ("otro" if error else None)}
 
     def archivos_conjunto(self, ref):
-        """Nombres y tamaños de los archivos de un conjunto propio (para verificar una subida)."""
-        ref_valida(ref)
-        r = self.api.dataset_list_files(ref)
-        filas = [{"nombre": f.name, "bytes": int(getattr(f, "total_bytes", 0) or 0)} for f in (getattr(r, "files", None) or [])]
-        return {"archivos": len(filas), "lista": filas[:60], "estado": str(self.api.dataset_status(ref))}
-
+        """Verificación de una subida SIN nombres en el registro público: cantidad, bytes totales, si es privado
+        y la huella sha256 de la lista ordenada «nombre:bytes» (quien subió la compara con la suya)."""
+        import hashlib
+        from kagglesdk.datasets.types.dataset_api_service import ApiGetDatasetRequest
+        usuario, slug = ref_valida(ref)
+        r = self.api.dataset_list_files(ref, page_size=100)
+        filas = sorted(f"{f.name}:{int(getattr(f, 'total_bytes', 0) or 0)}" for f in (getattr(r, "files", None) or []))
+        req = ApiGetDatasetRequest()
+        req.owner_slug, req.dataset_slug = usuario, slug
+        privado = bool(self.k.datasets.dataset_api_client.get_dataset(req).is_private)
+        return {"archivos": len(filas), "bytes_total": sum(int(x.rsplit(":", 1)[1]) for x in filas),
+                "privado": privado, "huella_lista": hashlib.sha256(";".join(filas).encode()).hexdigest(),
+                "estado": str(self.api.dataset_status(ref))}
 
     def marcas(self, ref):
         """Diagnostico seguro: solo las lineas '@@' de nuestras sondas (conteos, tiempos, perdidas) y el NOMBRE de la
