@@ -551,9 +551,12 @@ class Puente:
         lineas = crudo.splitlines()
         fija = re.compile(r"@@ (?:ARCHIVOS|AUDIOS_DE_LOS_CONJUNTOS|SALTADOS|DUPLICADO|VACIO|SIN_PALABRAS|SHA|VEREDICTO|FIN)\b[A-Za-z0-9_ .:+<>=/%\-]{0,120}")
         sonda = [l.strip()[:160] for l in lineas if fija.fullmatch(l.strip())]
+        marcos = [l.strip()[:200] for l in lineas if re.fullmatch(r'\s*File "[^"]{1,150}", line \d{1,5}, in [A-Za-z0-9_<>]{1,40}', l)]
+        finales = [l.strip()[:160] for l in lineas if re.fullmatch(r"[A-Z][A-Za-z]*(?:Error|Exception): [A-Za-z0-9_ .:()'<>=/,\-\[\]]{1,140}", l.strip())]
         excepciones = re.findall(r"\b([A-Z][A-Za-z]+(?:Error|Exception|Exit|Interrupt)|MemoryError|Killed|OOM)\b", crudo[-6000:])
         return {"ok": True, "lineas_log": len(lineas), "caracteres": len(crudo), "lineas_sonda": sonda[-40:],
                 "n_lineas_sonda": len(sonda), "excepciones_al_final": sorted(set(excepciones))[:8],
+                "marcos_de_pila": marcos[-8:], "mensajes_de_error": finales[-4:],
                 "menciona_memoria": bool(re.search(r"out of memory|MemoryError|Killed|oom", crudo[-6000:], re.I)),
                 "menciona_tiempo": bool(re.search(r"time ?out|exceeded|time limit|9 ?hours|12 ?hours", crudo[-6000:], re.I))}
 
