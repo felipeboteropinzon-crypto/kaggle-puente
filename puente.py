@@ -541,7 +541,7 @@ class Puente:
         shutil.copy(fuente, os.path.join(d, "sonda.py"))
         meta = {"id": ref, "title": slug, "code_file": "sonda.py", "language": "python", "kernel_type": "script",
                 "is_private": True, "enable_gpu": nombre.endswith("_gpu"), "enable_tpu": False, "enable_internet": True,
-                "dataset_sources": [f"{usuario}/audios-prueba"], "competition_sources": [], "kernel_sources": []}
+                "dataset_sources": [f"{usuario}/audios-prueba"] + ([f"{usuario}/audios-jadeo-1-dic"] if "_mas_audio" in nombre else []), "competition_sources": [], "kernel_sources": []}
         json.dump(meta, open(os.path.join(d, "kernel-metadata.json"), "w"))
         sube = subprocess.run(["kaggle", "kernels", "push", "-p", d], capture_output=True, text=True, timeout=300)
         linea = next((l for l in (sube.stdout or "").splitlines() if "version" in l.lower()), "")
