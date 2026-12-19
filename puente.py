@@ -16,7 +16,7 @@ Operaciones:
   cancelar REF "28,30"   cancela esas versiones si están en QUEUED o RUNNING y relee el estado
   sesion REF V           id de sesión (scriptVersionId) de la versión V
   agregar_metricas REF   arreglo puntual de la sonda ASR v3: guarda su JSON como archivo y la corre
-  lanzar_sonda REF NOMBRE sube sondas/NOMBRE.py como cuaderno privado en CPU (sin GPU)
+  lanzar_sonda REF NOMBRE sube sondas/NOMBRE.py como cuaderno privado (GPU solo si NOMBRE termina en _gpu)
   sobre REF PARTE        parte del sobre.json CIFRADO de la salida (sin la llave privada no se lee)
   relanzar REF           baja el cuaderno tal cual y lo vuelve a subir: corre una versión nueva
                          con el mismo código, datos y acelerador (gasta cuota de GPU de Kaggle)
@@ -540,7 +540,7 @@ class Puente:
         d = tempfile.mkdtemp()
         shutil.copy(fuente, os.path.join(d, "sonda.py"))
         meta = {"id": ref, "title": slug, "code_file": "sonda.py", "language": "python", "kernel_type": "script",
-                "is_private": True, "enable_gpu": False, "enable_tpu": False, "enable_internet": True,
+                "is_private": True, "enable_gpu": nombre.endswith("_gpu"), "enable_tpu": False, "enable_internet": True,
                 "dataset_sources": [f"{usuario}/audios-prueba"], "competition_sources": [], "kernel_sources": []}
         json.dump(meta, open(os.path.join(d, "kernel-metadata.json"), "w"))
         sube = subprocess.run(["kaggle", "kernels", "push", "-p", d], capture_output=True, text=True, timeout=300)
@@ -549,7 +549,7 @@ class Puente:
         err = (sube.stderr or "") + (sube.stdout or "")
         cat = "403" if "403" in err else ("no encontrado" if "not found" in err.lower() else ("" if sube.returncode == 0 else "otro"))
         return {"ok": sube.returncode == 0, "version_nueva": int(m.group(1)) if m else None, "codigo": sube.returncode, "falla": cat,
-                "sha256_sonda": hashlib.sha256(open(fuente, "rb").read()).hexdigest(), "gpu": False}
+                "sha256_sonda": hashlib.sha256(open(fuente, "rb").read()).hexdigest(), "gpu": nombre.endswith("_gpu")}
 
     def sobre(self, ref, parte):
         """Entrega por partes el sobre.json CIFRADO de la salida (solo base64 de un cifrado; sin llave no se lee)."""
