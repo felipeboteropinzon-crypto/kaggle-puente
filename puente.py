@@ -537,7 +537,10 @@ class Puente:
                 for i, v in enumerate(x[:5000]):
                     revisar(v, f"{ruta_clave}[{i}]")
             elif isinstance(x, str):
-                if len(x) > 40 or not simple.fullmatch(x):
+                if ruta_clave.endswith(".veredicto"):  # frase fija escrita por el código sellado de la sonda
+                    if len(x) > 120 or not re.fullmatch(r"[A-Za-z0-9 ().,;:+<>=/%\-]{1,120}", x):
+                        bloqueos.append(ruta_clave)
+                elif len(x) > 40 or not simple.fullmatch(x):
                     bloqueos.append(ruta_clave)
         revisar(datos, "$")
         if bloqueos:
