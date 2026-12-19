@@ -17,7 +17,7 @@ Operaciones:
   sesion REF V           id de sesión (scriptVersionId) de la versión V
   agregar_metricas REF   arreglo puntual de la sonda ASR v3: guarda su JSON como archivo y la corre
   lanzar_sonda REF NOMBRE [FUENTE] sube sondas/NOMBRE.py como cuaderno privado (GPU solo si NOMBRE termina en _gpu);
-                         FUENTE = otro cuaderno de la cuenta cuya salida privada se monta (kernel_sources)
+                         FUENTE = hasta 4 cuadernos de la cuenta (separados por coma) cuya salida privada se monta
   llave_publica REF      la llave pública (llave_publica.pem) de la salida de un cuaderno
   sobre REF PARTE        parte del sobre.json CIFRADO de la salida (sin la llave privada no se lee)
   relanzar REF           baja el cuaderno tal cual y lo vuelve a subir: corre una versión nueva
@@ -539,8 +539,9 @@ class Puente:
         if not os.path.isfile(fuente):
             raise ValueError("no existe esa sonda")
         import hashlib, shutil
-        if fuente_cuaderno:
-            u2, _ = ref_valida(fuente_cuaderno)
+        fuentes = [f.strip() for f in (fuente_cuaderno or "").split(",") if f.strip()][:4]
+        for f in fuentes:
+            u2, _ = ref_valida(f)
             if u2 != usuario:
                 raise ValueError("el cuaderno fuente debe ser de la misma cuenta")
         d = tempfile.mkdtemp()
@@ -548,7 +549,7 @@ class Puente:
         meta = {"id": ref, "title": slug, "code_file": "sonda.py", "language": "python", "kernel_type": "script",
                 "is_private": True, "enable_gpu": nombre.endswith("_gpu"), "enable_tpu": False, "enable_internet": True,
                 "dataset_sources": [f"{usuario}/audios-prueba"], "competition_sources": [],
-                "kernel_sources": [fuente_cuaderno] if fuente_cuaderno else []}
+                "kernel_sources": fuentes}
         json.dump(meta, open(os.path.join(d, "kernel-metadata.json"), "w"))
         sube = subprocess.run(["kaggle", "kernels", "push", "-p", d], capture_output=True, text=True, timeout=300)
         linea = next((l for l in (sube.stdout or "").splitlines() if "version" in l.lower()), "")
