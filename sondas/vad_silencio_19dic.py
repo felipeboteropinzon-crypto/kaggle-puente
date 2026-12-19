@@ -9,6 +9,9 @@ r = subprocess.run([sys.executable, '-m', 'pip', 'install', '-q', 'faster-whispe
 log('PIP', r.returncode)
 assert r.returncode == 0
 from faster_whisper import WhisperModel
+from huggingface_hub import snapshot_download
+import numpy as np, librosa
+REPOS = {'large-v3': 'Systran/faster-whisper-large-v3', 'large-v3-turbo': 'mobiuslabsgmbh/faster-whisper-large-v3-turbo'}
 PUB = """-----BEGIN PUBLIC KEY-----
 MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEApsKirGUc/I37wuDGR6Ha
 i0/gLFCOkYlY5eFp8N+0JU9SuFlaTNVF4Iz/juifvc9uGH4bzUNF0pKQjqDG3fD0
@@ -34,14 +37,19 @@ modelos = {}
 for nombre, (mod, vad) in CONF.items():
     t0 = time.time()
     if mod not in modelos:
-        modelos.clear(); modelos[mod] = WhisperModel(mod, device='cpu', compute_type='int8', cpu_threads=os.cpu_count())
+        log('FILTRO', 'bajando', mod)
+        ruta = snapshot_download(REPOS[mod])
+        log('FILTRO', 'cargando', mod)
+        modelos.clear(); modelos[mod] = WhisperModel(ruta, device='cpu', compute_type='int8', cpu_threads=os.cpu_count() or 4)
     m = modelos[mod]
     opc = dict(language='es', beam_size=5, temperature=0.0)
     if vad:
         opc.update(vad_filter=True, condition_on_previous_text=False, hallucination_silence_threshold=2.0, no_speech_threshold=0.6)
     tr = {}
+    log('FILTRO', 'transcribiendo', nombre)
     for p in exa + sil:
-        segs, _ = m.transcribe(p, **opc)
+        audio = librosa.load(p, sr=16000, mono=True)[0].astype(np.float32)
+        segs, _ = m.transcribe(audio, **opc)
         tr[os.path.basename(p)] = ' '.join(s.text.strip() for s in segs).strip()
     salida['transcripciones'][nombre] = tr
     salida['segundos'][nombre] = round(time.time() - t0, 1)
